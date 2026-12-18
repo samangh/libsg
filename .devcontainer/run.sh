@@ -2,12 +2,15 @@
 #
 # Build (if needed) and enter the libsg development container.
 #
-#   ./.devcontainer/run.sh                  # interactive shell
-#   ./.devcontainer/run.sh claude           # Claude Code, normal permissions
-#   ./.devcontainer/run.sh auto             # Claude Code, --dangerously-skip-permissions
-#   ./.devcontainer/run.sh <any command>    # run a one-off command
+#   ./.devcontainer/run.sh <dir>                  # interactive shell
+#   ./.devcontainer/run.sh <dir> claude           # Claude Code, normal permissions
+#   ./.devcontainer/run.sh <dir> auto             # Claude Code, --dangerously-skip-permissions
+#   ./.devcontainer/run.sh <dir> <any command>    # run a one-off command
 #
-# Environment overrides: IMAGE, CPM_CACHE, REBUILD=1, KEEP (see below)
+# <dir> is the libsg checkout to mount at /workspace.
+#
+# Environment overrides: IMAGE, CPM_CACHE, REBUILD=1, KEEP (see below),
+# GH_TOKEN_CLAUDE (optional; passed into the container as GH_TOKEN)
 
 set -euo pipefail
 
@@ -16,7 +19,7 @@ DEVCONTAINER_DIR=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 
 if ! [[ $# -ge 1 ]]; then
 	echo "Mounts the given path and opens in a docker image."
-	echo 'Syntax: $0 path-to-libsg-folder <optional commands>'
+	echo "Syntax: $0 path-to-libsg-folder <optional commands>"
     echo
 	exit 1
 fi
@@ -92,6 +95,9 @@ esac
 ARGS+=(-i)
 [[ -t 0 && -t 1 ]] && ARGS+=(-t)
 
+# Hand gh a token only if one is set; otherwise leave GH_TOKEN out entirely.
+[[ -n ${GH_TOKEN_CLAUDE:-} ]] && ARGS+=(--env GH_TOKEN="$GH_TOKEN_CLAUDE")
+
 # TSan calls`personality(ADDR_NO_RANDOMIZE)`, which blocked by the default seccomp profile. Use `--cap-add=SYS_PTRACE`
 # and `--security-opt seccomp=unconfined` to fix this.
 #
@@ -105,7 +111,6 @@ docker run "${ARGS[@]}" \
     --volume libsg-claude-config:/home/dev/.claude \
     --cap-add=SYS_PTRACE \
     --security-opt seccomp=unconfined \
-    --env GH_TOKEN="${GH_TOKEN_CLAUDE}" \
     "$IMAGE" \
     "${CMD[@]}" || STATUS=$?
 
