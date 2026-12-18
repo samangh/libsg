@@ -562,29 +562,28 @@ void ImGuiWrapper_Win32_DirectX12::start(const std::string &title)
         /******************
          * ADDED BY libsg *
          ******************/
-        // A close request (WM_CLOSE, see WndProc()) becomes done = true for iterate(), so that the
-        // application becomes aware of a close request and can do clean up, show confirmation
-        // dialogs, etc
-        if (std::exchange(g_CloseRequested, false))
-        {
+        /* A close request (WM_CLOSE, see WndProc()) becomes done = true for iterate(), so that the
+         * application becomes aware of a close request and can do clean up, show confirmation
+         * dialogs, etc.
+         *
+         * Snapshot of it: tick() and draw() may clear done (in order to show a close confirmation
+         * dialog, for example) */
+        const bool close_requested = std::exchange(g_CloseRequested, false);
+        if (close_requested)
             done = true;
-
-            // show the window if minimised (so any messages, dialogs, etc in the application
-            // become visible) */
-            if (::IsIconic(hwnd))
-                ::ShowWindow(hwnd, SW_RESTORE);
-        }
         /******************/
 
         /* skip the frame only when nothing at all can be shown - a minimised or
          * occluded main window must not freeze windows dragged out of it (see
-         * is_secondary_window_shown()). */
+         * is_secondary_window_shown()). Not on a close request, so that the application can
+         * hold it off - except on a lost device, where there is nothing to draw a dialog with:
+         * such a close reaches tick() but never draw(), and g_DeviceLost is never cleared. */
         const bool main_hidden = (g_SwapChainOccluded && g_pSwapChain->Present(0, DXGI_PRESENT_TEST) == DXGI_STATUS_OCCLUDED) || ::IsIconic(hwnd);
 
         // Handle device loss, as caused by a GPU driver reset or by undocking a laptop.
         // A real application would recreate the device and all of its resources here. This example only makes sure
         // we stop submitting work and keep pumping messages, so the window stays responsive instead of hanging.
-        const bool skip_frame = g_DeviceLost || (main_hidden && !is_secondary_window_shown());
+        const bool skip_frame = g_DeviceLost || (main_hidden && !is_secondary_window_shown() && !close_requested);
 
         tick(done, !skip_frame);
 
@@ -684,6 +683,46 @@ void ImGuiWrapper_Win32_DirectX12::start(const std::string &title)
          * wait for the desktop compositor's next frame instead, or the loop would spin flat out. */
         if (main_hidden)
             ::DwmFlush();
+        /*****************/
+
+        /******************
+         * ADDED BY libsg *
+         ******************/
+        /* if the application reset 'done', then make the window visible.
+         *
+         * After the Present above, not next to draw(): this frame was composed for a window that
+         * could not be seen, so showing the window any earlier would put the undefined contents of
+         * a back buffer on screen - ShowWindow() dispatches WM_SIZE straight into WndProc(), which
+         * recreates the render targets. The next iteration draws it properly. */
+        if (close_requested && !done)
+        {
+            /* read again: the application may have changed the window in tick()/draw() */
+            const bool iconic = ::IsIconic(hwnd);
+            const bool hidden = !::IsWindowVisible(hwnd);
+
+            /* SW_RESTORE shows the window as well, if it was hidden */
+            if (iconic)
+                ::ShowWindow(hwnd, SW_RESTORE);
+            else if (hidden)
+                ::ShowWindow(hwnd, SW_SHOW);
+
+            /* The window may be visible, but covered by another app. Bring it to the front.
+             *
+             * Windows keeps the foreground for the process the user is working in. When it refuses,
+             * ask for attention instead: otherwise the close appears to do nothing at all and the
+             * question waits unseen. FLASHW_TIMERNOFG stops the flashing once the window reaches
+             * the front. */
+            if (!::SetForegroundWindow(hwnd))
+            {
+                FLASHWINFO flash = {};
+                flash.cbSize     = sizeof(flash);
+                flash.hwnd       = hwnd;
+                flash.dwFlags    = FLASHW_ALL | FLASHW_TIMERNOFG;
+                flash.uCount     = 0;
+                flash.dwTimeout  = 0;
+                ::FlashWindowEx(&flash);
+            }
+        }
         /*****************/
     }
 
