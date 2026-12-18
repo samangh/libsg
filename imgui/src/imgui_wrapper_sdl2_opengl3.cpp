@@ -223,11 +223,15 @@ void ImGuiWrapper_Sdl2_OpenGl3::start(const std::string &title)
          *******************/
         m_pimpl->placement = windowPlacement();
 
+        /* done is false at the top of the loop, so set only by the events above */
+        const bool close_requested = done;
+
         /* skip the frame only when nothing at all can be shown - a hidden or
          * minimised main window must not freeze windows dragged out of it (see
-         * is_secondary_window_shown()). */
+         * is_secondary_window_shown()). Never on a close request, so the app can
+         * hold it off. */
         const bool main_hidden = SDL_GetWindowFlags(window) & (SDL_WINDOW_MINIMIZED | SDL_WINDOW_HIDDEN);
-        const bool skip_frame = main_hidden && !is_secondary_window_shown();
+        const bool skip_frame = main_hidden && !is_secondary_window_shown() && !close_requested;
 
         tick(done, !skip_frame);
 
@@ -247,6 +251,10 @@ void ImGuiWrapper_Sdl2_OpenGl3::start(const std::string &title)
          * ADDED BY libsg *
          ******************/
         draw(done);
+
+        /* close held off by the app: show it, as the DirectX 12 wrapper does */
+        if (close_requested && !done && (SDL_GetWindowFlags(window) & SDL_WINDOW_MINIMIZED))
+            SDL_RestoreWindow(window);
         /*****************/
 
         // Rendering
