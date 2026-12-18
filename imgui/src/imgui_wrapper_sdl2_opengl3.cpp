@@ -223,11 +223,16 @@ void ImGuiWrapper_Sdl2_OpenGl3::start(const std::string &title)
          *******************/
         m_pimpl->placement = windowPlacement();
 
+        /* snapshot of the close request: tick() and draw() make clear it (in order to show a close
+         * confirmation dialog, for example) */
+        const bool close_requested = done;
+
         /* skip the frame only when nothing at all can be shown - a hidden or
          * minimised main window must not freeze windows dragged out of it (see
-         * is_secondary_window_shown()). */
+         * is_secondary_window_shown()). Never on a close request, so the app can
+         * hold it off. */
         const bool main_hidden = SDL_GetWindowFlags(window) & (SDL_WINDOW_MINIMIZED | SDL_WINDOW_HIDDEN);
-        const bool skip_frame = main_hidden && !is_secondary_window_shown();
+        const bool skip_frame = main_hidden && !is_secondary_window_shown() && !close_requested;
 
         tick(done, !skip_frame);
 
@@ -247,6 +252,38 @@ void ImGuiWrapper_Sdl2_OpenGl3::start(const std::string &title)
          * ADDED BY libsg *
          ******************/
         draw(done);
+
+        /* if the application reset 'done', then make the window visible.
+         *
+         * The DirectX 12 wrapper differs: it restores on the close request itself,
+         * before the application has been asked. */
+        if (close_requested && !done)
+        {
+            /* read again: the application may have changed the window in tick()/draw() */
+            const auto flags        = SDL_GetWindowFlags(window);
+            const auto out_of_sight = flags & (SDL_WINDOW_MINIMIZED | SDL_WINDOW_HIDDEN);
+
+            /* restore before show: order matters, as showing on it's own could mess a previously
+             * maximised window */
+            if (flags & SDL_WINDOW_MINIMIZED)
+                SDL_RestoreWindow(window);
+            if (flags & SDL_WINDOW_HIDDEN)
+                SDL_ShowWindow(window);
+
+            /* The window may be visible, but covered by another app. Bring it to the front. */
+            SDL_RaiseWindow(window);
+
+    #if SDL_VERSION_ATLEAST(2, 0, 16)
+            /* a window manager may refuse to raise a window it did not see the user
+             * ask for - GNOME does, as focus-stealing prevention - so ask for
+             * attention as well: otherwise the close appears to do nothing at all
+             * and the question waits unseen. The flashing stops by itself once the
+             * window has focus. */
+            if (out_of_sight)
+                SDL_FlashWindow(window, SDL_FLASH_UNTIL_FOCUSED);
+    #endif
+
+        }
         /*****************/
 
         // Rendering
