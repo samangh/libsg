@@ -191,6 +191,7 @@ void ImGuiWrapper_Sdl2_OpenGl3::start(const std::string &title)
      * ADDED BY libsg *
      ******************/
     initialise();
+    close_request_hold close_hold;
     /*****************/
 
     // Main loop
@@ -222,6 +223,7 @@ void ImGuiWrapper_Sdl2_OpenGl3::start(const std::string &title)
          * ADDED           *
          *******************/
         m_pimpl->placement = windowPlacement();
+        close_hold.update(done); // only the events above can have set done
 
         /* skip the frame only when nothing at all can be shown - a hidden or
          * minimised main window must not freeze windows dragged out of it (see
