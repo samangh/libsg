@@ -253,18 +253,19 @@ void ImGuiWrapper_Sdl2_OpenGl3::start(const std::string &title)
          ******************/
         draw(done);
 
-        /* if the application reset 'done', then make the window visible.
-         *
-         * The DirectX 12 wrapper differs: it restores on the close request itself,
-         * before the application has been asked. */
+        /* if the application reset 'done', then make the window visible */
         if (close_requested && !done)
         {
             /* read again: the application may have changed the window in tick()/draw() */
             const auto flags        = SDL_GetWindowFlags(window);
             const auto out_of_sight = flags & (SDL_WINDOW_MINIMIZED | SDL_WINDOW_HIDDEN);
+            const auto unfocused    = !(flags & SDL_WINDOW_INPUT_FOCUS);
 
-            /* restore before show: order matters, as showing on it's own could mess a previously
-             * maximised window */
+            /* Must call SDL_RestoreWindow() before SDL_ShowWindow(), as otherwise SDL_ShowWindow()
+             * clears the minimised flag, after which SDL_RestoreWindow() returns having done
+             * nothing.
+             *
+             * The minimised guard matters: SDL_RestoreWindow() would shrink a maximised window. */
             if (flags & SDL_WINDOW_MINIMIZED)
                 SDL_RestoreWindow(window);
             if (flags & SDL_WINDOW_HIDDEN)
@@ -278,8 +279,12 @@ void ImGuiWrapper_Sdl2_OpenGl3::start(const std::string &title)
              * ask for - GNOME does, as focus-stealing prevention - so ask for
              * attention as well: otherwise the close appears to do nothing at all
              * and the question waits unseen. The flashing stops by itself once the
-             * window has focus. */
-            if (out_of_sight)
+             * window has focus.
+             *
+             * Unfocused counts as well as out of sight: a window that is up but covered by
+             * another application is just as unseen, and that is the raise most likely to be
+             * refused. */
+            if (out_of_sight || unfocused)
                 SDL_FlashWindow(window, SDL_FLASH_UNTIL_FOCUSED);
     #endif
 
