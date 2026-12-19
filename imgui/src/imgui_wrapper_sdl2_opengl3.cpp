@@ -191,6 +191,7 @@ void ImGuiWrapper_Sdl2_OpenGl3::start(const std::string &title)
      * ADDED BY libsg *
      ******************/
     initialise();
+    close_request_hold close_hold;
     /*****************/
 
     // Main loop
@@ -226,6 +227,7 @@ void ImGuiWrapper_Sdl2_OpenGl3::start(const std::string &title)
         /* snapshot of the close request: tick() and draw() make clear it (in order to show a close
          * confirmation dialog, for example) */
         const bool close_requested = done;
+        close_hold.update(close_requested);
 
         /* skip the frame only when nothing at all can be shown - a hidden or
          * minimised main window must not freeze windows dragged out of it (see

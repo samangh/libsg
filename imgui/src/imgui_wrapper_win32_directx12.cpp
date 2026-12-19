@@ -537,6 +537,7 @@ void ImGuiWrapper_Win32_DirectX12::start(const std::string &title)
      * ADDED BY libsg *
      ******************/
     initialise();
+    close_request_hold close_hold;
     /*****************/
 
     // Our state
@@ -569,6 +570,7 @@ void ImGuiWrapper_Win32_DirectX12::start(const std::string &title)
          * Snapshot of it: tick() and draw() may clear done (in order to show a close confirmation
          * dialog, for example) */
         const bool close_requested = std::exchange(g_CloseRequested, false);
+        close_hold.update(close_requested);
         if (close_requested)
             done = true;
         /******************/
