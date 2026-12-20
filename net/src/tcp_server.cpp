@@ -185,6 +185,15 @@ void tcp_server::stop_async() {
             m_context->wait_for_stop();
         }
 
+        /* Close the acceptors again, directly. The close posted above never runs if the pool
+         * stopped between the is_running() check and the post: a guardless pool stops by itself
+         * once its listeners exit, and they exit at once if the stop came before they first ran
+         * (e.g. a stop_async() from OnStartedListening). The pool has stopped now, so nothing
+         * else can touch the acceptors, and closing one already closed does nothing. */
+        for (const auto& acceptor : m_acceptors) {
+            boost::system::error_code ec;
+            std::ignore = acceptor->close(ec);
+        }
         m_running.store(false);
         m_running.notify_all();
     });
