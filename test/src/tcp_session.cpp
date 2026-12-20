@@ -532,3 +532,139 @@ TEST_CASE("tcp_session: write() refuses data at the high-water mark", "[sg::net:
     session.wait_until_stopped();
     peer.close();
 }
+
+/* A peer that accepts the connection and never reads from it, with a small receive window, so a
+ * large write cannot complete and the session's drain stalls. */
+struct deaf_peer {
+    explicit deaf_peer(port_t port)
+        : ep("127.0.0.1", port),
+          acceptor(ctx, {boost::asio::ip::make_address(ep.ip), ep.port}) {
+        acceptor.set_option(boost::asio::socket_base::receive_buffer_size(2048));
+    }
+
+    /* Connects `client` to this peer with `options` */
+    void connect(tcp_client& client, tcp_session::Callbacks::OnDisconnected onDisc,
+                 tcp_session::options_t options) {
+        std::jthread accepting([&] { acceptor.accept(socket); });
+        options.send_buffer_size = 4096;
+        client.connect(ep, nullptr, std::move(onDisc), options);
+    }
+
+    end_point ep;
+    boost::asio::io_context ctx;
+    boost::asio::ip::tcp::acceptor acceptor;
+    boost::asio::ip::tcp::socket socket{ctx};
+};
+
+TEST_CASE("tcp_session: a graceful stop whose drain times out reports it",
+          "[sg::net::tcp_session]") {
+    scoped_deadline watchdog("a stalled drain never timed out");
+
+    std::exception_ptr disconnect_ex;
+    deaf_peer peer(4460);
+    tcp_client client;
+    peer.connect(client, [&](tcp_session&, std::exception_ptr ex) { disconnect_ex = ex; },
+                 {.timeout_msec = 300});
+
+    /* stop_async() straight after write(), so that the write's timeout can only fire during the
+     * drain: a stall before it would let the timeout fire while still running, which also reports
+     * time_out, and the test would pass without exercising the drain at all. */
+    auto& session = client.session();
+    session.write(std::string(8u << 20, 'x'));
+    session.stop_async();
+    REQUIRE(session.state() == tcp_session::state_t::stop_requested);
+    session.wait_until_stopped();
+
+    // the data never went, so the stop was not clean
+    REQUIRE(session.pending_bytes() != 0);
+    REQUIRE(disconnect_ex != nullptr);
+    REQUIRE_THROWS_AS(std::rethrow_exception(disconnect_ex), sg::exceptions::net::time_out);
+
+    // last_error() reports the same thing OnDisconnected was handed
+    REQUIRE(session.last_error() == disconnect_ex);
+}
+
+TEST_CASE("tcp_session: a graceful stop whose peer resets mid-drain reports it",
+          "[sg::net::tcp_session]") {
+    scoped_deadline watchdog("a drain whose peer went away never finished");
+
+    std::exception_ptr disconnect_ex;
+    deaf_peer peer(4461);
+    tcp_client client;
+    peer.connect(client, [&](tcp_session&, std::exception_ptr ex) { disconnect_ex = ex; },
+                 {.timeout_msec = 0}); // only the peer going away can end this drain
+
+    auto& session = client.session();
+    session.write(std::string(8u << 20, 'x'));
+    std::this_thread::sleep_for(std::chrono::milliseconds(100));
+
+    session.stop_async();
+    std::this_thread::sleep_for(std::chrono::milliseconds(100));
+
+    /* closing with unread data in its receive buffer makes the peer send a reset */
+    peer.socket.close();
+    session.wait_until_stopped();
+
+    REQUIRE(session.pending_bytes() != 0);
+    REQUIRE(disconnect_ex != nullptr);
+    REQUIRE(session.last_error() == disconnect_ex);
+}
+
+TEST_CASE("tcp_session: escalating a stalled drain with stop_async_force() stays clean",
+          "[sg::net::tcp_session]") {
+    scoped_deadline watchdog("stop_async_force() did not end a stalled drain");
+
+    std::exception_ptr disconnect_ex;
+    deaf_peer peer(4462);
+    tcp_client client;
+    peer.connect(client, [&](tcp_session&, std::exception_ptr ex) { disconnect_ex = ex; },
+                 {.timeout_msec = 0});
+
+    auto& session = client.session();
+    session.write(std::string(8u << 20, 'x'));
+    std::this_thread::sleep_for(std::chrono::milliseconds(100));
+
+    session.stop_async();
+    std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    session.stop_async_force();
+    session.wait_until_stopped();
+
+    // the data is dropped on purpose, which is not an error
+    REQUIRE(session.pending_bytes() != 0);
+    REQUIRE(disconnect_ex == nullptr);
+    REQUIRE(session.last_error() == nullptr);
+
+    peer.socket.close();
+}
+
+TEST_CASE("tcp_session: a graceful stop that drains everything stays clean",
+          "[sg::net::tcp_session]") {
+    scoped_deadline watchdog("a graceful stop never drained");
+
+    constexpr size_t size = 4u << 20;
+    std::atomic<size_t> received{0};
+
+    tcp_server::CallBacks callbacks;
+    callbacks.OnSessionDataAvailable = [&](tcp_server&, auto, const std::byte*, size_t n) {
+        received += n;
+    };
+    tcp_server server;
+    server.start({end_point("127.0.0.1", 4463)}, callbacks);
+
+    std::exception_ptr disconnect_ex;
+    tcp_client client;
+    client.connect(end_point("127.0.0.1", 4463), nullptr,
+                   [&](tcp_session&, std::exception_ptr ex) { disconnect_ex = ex; });
+
+    auto& session = client.session();
+    session.write(std::string(size, 'x'));
+    session.stop_async();
+    session.wait_until_stopped();
+
+    REQUIRE(session.pending_bytes() == 0);
+    REQUIRE(disconnect_ex == nullptr);
+    REQUIRE(session.last_error() == nullptr);
+
+    while (received < size)
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+}
