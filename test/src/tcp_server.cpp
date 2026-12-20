@@ -1749,3 +1749,44 @@ TEST_CASE("tcp_server: OnSessionNegotiated fires for a plain session, after crea
     REQUIRE(negotiated_at.load() == 1); // negotiated, then
     REQUIRE(data_at.load() == 2);       // data
 }
+
+TEST_CASE("tcp_server: stop_async() from OnStartedListening stops the server and frees the port",
+          "[sg::net::tcp_server]") {
+    /* start() holds the start/stop mutex while it runs OnStartedListening, which used to make this
+     * deadlock. It also stops the server before its listeners have run once: they exit at once and
+     * the pool stops on its own, racing the stop thread's closing of the acceptors -- repeat it, and
+     * check each time that the listening socket really is gone. */
+    scoped_deadline watchdog("stop_async() from OnStartedListening deadlocked or hung",
+                             std::chrono::seconds(60));
+
+    for (int i = 0; i < 200; ++i) {
+        CAPTURE(i);
+        std::atomic<int> stopped{0};
+        std::exception_ptr stop_error;
+
+        tcp_server::CallBacks cb;
+        cb.OnStartedListening = [](tcp_server& srv) { srv.stop_async(); };
+        cb.OnStoppedListening = [&](tcp_server&, std::exception_ptr ex) {
+            stop_error = ex;
+            ++stopped;
+        };
+
+        tcp_server server;
+        server.start({end_point("127.0.0.1", 0)}, cb);
+        const auto port = server.local_endpoints().front().port;
+        server.future_get_once();
+
+        REQUIRE(server.is_stopped());
+        REQUIRE(stopped == 1);
+        REQUIRE(stop_error == nullptr);
+
+        /* No SO_REUSEADDR: the bind fails if the server's listening socket is still open */
+        boost::asio::io_context ctx;
+        boost::asio::ip::tcp::acceptor probe(ctx);
+        probe.open(boost::asio::ip::tcp::v4());
+        boost::system::error_code ec;
+        probe.bind({boost::asio::ip::make_address("127.0.0.1"), port}, ec);
+        CAPTURE(ec.message());
+        REQUIRE_FALSE(ec);
+    }
+}

@@ -122,13 +122,16 @@ tcp_server::~tcp_server() {
 }
 
 void tcp_server::stop_async() {
-    std::lock_guard lock(m_mutex_start_stop);
+	/* lock needed for m_stopping_thread */
+    std::lock_guard lock(m_mutex_stop_thread);
 
     /* if stop thread not started, start */
     if (m_stop_in_operation.exchange(true))
         return;
 
     m_stopping_thread = std::jthread([this]() {
+        std::lock_guard lock(m_mutex_start_stop);
+
         /* Socket operations should be run on the io_context, as they are not thread safe.
          *
          * If the context is not running we must close directly instead. That happens when we
@@ -215,7 +218,7 @@ void tcp_server::start(std::vector<end_point> endpoints, CallBacks callbacks, op
     assert(m_active_sessions == 0);
     assert(m_acceptors_running_count == 0);
 
-    // Make sure start()/stop_async() can't be called simultaneously
+    // Make sure start() and the stop thread (see stop_async()) can't run simultaneously
     std::lock_guard lock(m_mutex_start_stop);
 
     try {

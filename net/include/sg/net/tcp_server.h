@@ -99,6 +99,7 @@ class SG_NET_EXPORT tcp_server {
     void start(std::vector<end_point> endpoints, CallBacks callbacks, options_t options);
     void start(std::vector<end_point> endpoints, CallBacks callbacks);
 
+    /** Requests a stop and returns immediately. Safe to call from any callback */
     void stop_async();
     void future_get_once() const;
     bool is_stopped() const;
@@ -172,8 +173,11 @@ class SG_NET_EXPORT tcp_server {
     mutable std::mutex m_error_mutex;
     std::exception_ptr m_last_error;
 
-    /* Serialises start()/stop_async() */
+    /* Serialises start() and the stop thread */
     std::mutex m_mutex_start_stop;
+
+    /* lock for setting/reading m_stopping_thread */
+    std::mutex m_mutex_stop_thread;
     std::atomic<bool> m_stop_in_operation = true;
     std::jthread m_stopping_thread; // declared last so it's joined first
 
