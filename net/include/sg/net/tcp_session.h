@@ -214,8 +214,18 @@ class SG_NET_EXPORT tcp_session : public std::enable_shared_from_this<tcp_sessio
     mutable std::mutex m_exception_mutex;
     std::exception_ptr m_exception;
 
-    /* Records why the session is stopping, if it was still up. First writer wins: the original
-     * cause must not be masked by the errors its own teardown provokes. Call from a catch block. */
+    /* An error raised while a graceful stop was draining the write queue (guarded by
+     * m_exception_mutex). Kept aside rather than reported straight away: whether it actually cost
+     * the peer any data is only known at teardown, which is where close_impl() decides. */
+    std::exception_ptr m_drain_exception;
+
+    /* Set by stop_async_force(): we need to know that the stop was forced, so
+     * that if not all writes are flushed we don't raise an error */
+    std::atomic<bool> m_stop_forced{false};
+
+    /* Records why the session is stopping, if it was still up, or why its drain failed. First
+     * writer wins: the original cause must not be masked by the errors its own teardown provokes.
+     * Call from a catch block. */
     void record_error();
 
     /* Runs a member coroutine on the session strand, holding the session alive for its duration. */

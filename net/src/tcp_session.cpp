@@ -290,6 +290,9 @@ void tcp_session::stop_async() {
 }
 
 void tcp_session::stop_async_force() {
+    /* Before close(): close_impl() reads it to know the data left behind was dropped on purpose */
+    m_stop_forced.store(true, std::memory_order::release);
+
     /* Closes now if the session is still up, skipping any graceful sign-off. */
     close(false);
 
@@ -336,12 +339,20 @@ end_point tcp_session::remote_endpoint() const {
 }
 
 void tcp_session::record_error() {
-    if (!is_alive(m_state.load(std::memory_order::acquire)))
-        return;
+    const auto state = m_state.load(std::memory_order::acquire);
 
-    std::lock_guard lock(m_exception_mutex);
-    if (!m_exception)
-        m_exception = std::current_exception();
+    if (is_alive(state)) {
+        std::lock_guard lock(m_exception_mutex);
+        if (!m_exception)
+            m_exception = std::current_exception();
+    }
+    /* A graceful stop is draining the write queue, and something failed. Not reported yet:
+     * close_impl() reports it only if data was in fact left unsent. */
+    else if (state == state_t::stop_requested) {
+        std::lock_guard lock(m_exception_mutex);
+        if (!m_drain_exception)
+            m_drain_exception = std::current_exception();
+    }
 }
 
 void tcp_session::spawn(boost::asio::awaitable<void> (tcp_session::*coro)()) {
@@ -403,7 +414,18 @@ void tcp_session::close_impl() {
     std::exception_ptr exPtr;
     {
         std::lock_guard lock(m_exception_mutex);
-        exPtr =  m_exception;
+
+        /* A graceful stop whose drain failed and left data unsent did not stop cleanly. Decided
+         * here, at the end, so that a failure which cost nothing -- the peer hanging up after the
+         * last byte was already handed over -- stays clean. A forced stop drops data on purpose.
+         *
+         * Stored in m_exception too, so that last_error() agrees with OnDisconnected. Runs on the
+         * strand, as writer() does, so pending_bytes() cannot change underneath this. */
+        if (!m_exception && m_drain_exception && pending_bytes() != 0 &&
+            !m_stop_forced.load(std::memory_order::acquire))
+            m_exception = m_drain_exception;
+
+        exPtr = m_exception;
     }
 
     try {
@@ -513,9 +535,11 @@ boost::asio::awaitable<void> tcp_session::writer() {
                 buffersAsio.emplace_back(buff.get(), buff.size());
 
             if (auto ec = co_await m_transport->write_all(buffersAsio, timeoutMSec); ec) {
-                /* Only report a timeout if we are meant to be running, as a normal close cancels
-                 * the write and also surfaces as operation_aborted. */
-                if (timeoutMSec && m_state.load(std::memory_order::acquire) == state_t::running)
+                /* Only report a timeout while running or draining, as a close cancels the write
+                 * and also surfaces as operation_aborted. A drain cannot be cancelled that way:
+                 * close() leaves stop_requested before anything touches the socket. */
+                const auto state = m_state.load(std::memory_order::acquire);
+                if (timeoutMSec && (state == state_t::running || state == state_t::stop_requested))
                     if (ec == boost::asio::error::timed_out ||
                         ec == boost::asio::error::operation_aborted)
                         SG_THROW(exceptions::net::time_out);
