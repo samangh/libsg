@@ -89,7 +89,7 @@ class SG_NET_EXPORT tcp_client_sync {
     void on_data(const std::byte* data, size_t size);
     void on_disconnected(std::exception_ptr ex);
 
-    [[noreturn]] void throw_disconnect_error();
+    [[noreturn]] void throw_disconnect_error() const;
 
     /* Waits until a predicate returns true. Uses lock/conditional-variable */
     template <typename Ready>
