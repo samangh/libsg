@@ -124,7 +124,7 @@ TEST_CASE("tcp_client: check multiple reconnections", "[sg::net::tcp_client]") {
     for (auto k = 0; k < noClients; k++) {
         auto client = tcp_client();
         for (int i = 0; i < noConnectiosnPerClient; ++i) {
-            client.connect(ep, nullptr, nullptr,options);
+            client.connect(ep, nullptr, nullptr,nullptr, options);
             client.disconnect();
 
 #ifdef _WIN32
@@ -212,7 +212,7 @@ TEST_CASE("tcp_client: test that connect(...) will timeout", "[sg::net::tcp_clie
 
     tcp_session::options_t options;
     options.connection_timeout_msec=500;
-    REQUIRE_THROWS(client.connect(end_point("87.5.66.1", 53), nullptr, nullptr, options));
+    REQUIRE_THROWS(client.connect(end_point("87.5.66.1", 53), nullptr, nullptr, nullptr, options));
 }
 
 TEST_CASE("tcp_client: set recv_buffer_size via options", "[sg::net::tcp_client]") {
@@ -225,7 +225,7 @@ TEST_CASE("tcp_client: set recv_buffer_size via options", "[sg::net::tcp_client]
     server.start({ep}, tcp_server::CallBacks{});
 
     auto client = tcp_client();
-    client.connect(ep, nullptr, nullptr, options);
+    client.connect(ep, nullptr, nullptr, nullptr, options);
 
     /* exact, not >=: the getter reports the application-visible size, so it matches what was
      * asked for unless the kernel clamped it -- and 16384 is inside every sane kernel's range */
@@ -243,7 +243,7 @@ TEST_CASE("tcp_client: set send_buffer_size via options", "[sg::net::tcp_client]
     server.start({ep}, tcp_server::CallBacks{});
 
     auto client = tcp_client();
-    client.connect(ep, nullptr, nullptr, options);
+    client.connect(ep, nullptr, nullptr, nullptr, options);
 
     auto actual = sg::net::native::get_send_buffer_size(client.session().native_handle());
     REQUIRE(actual == 16384);

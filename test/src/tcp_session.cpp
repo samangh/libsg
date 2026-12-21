@@ -7,6 +7,7 @@
 
 #include <boost/asio.hpp>
 
+#include <array>
 #include <atomic>
 #include <chrono>
 #include <ctime>
@@ -119,7 +120,7 @@ TEST_CASE("tcp_session: dont_read, the callback reads the native handle","[sg::n
     options.dont_read = true;
 
     tcp_client client;
-    client.connect(ep, onData, nullptr, options);
+    client.connect(ep, onData, nullptr, nullptr, options);
 
     /* check */
     dataWasReadByUs.acquire();
@@ -161,7 +162,7 @@ TEST_CASE("tcp_session: dont_read detects the peer disconnecting", "[sg::net::tc
     options.dont_read = true;
 
     tcp_client client;
-    client.connect(ep, onData, onDisconnected, options);
+    client.connect(ep, onData, onDisconnected, nullptr, options);
 
     // Wait for connection
     sessionCreated.acquire();
@@ -186,7 +187,7 @@ TEST_CASE("tcp_session: dont_read requires an OnDataAvailable callback", "[sg::n
     options.dont_read = true;
 
     tcp_client client;
-    REQUIRE_THROWS_AS(client.connect(ep, nullptr, nullptr, options), std::invalid_argument);
+    REQUIRE_THROWS_AS(client.connect(ep, nullptr, nullptr, nullptr, options), std::invalid_argument);
     REQUIRE_FALSE(client.is_connected());
 }
 
@@ -303,7 +304,7 @@ TEST_CASE("tcp_session: stop_async_force() does not wait for an in-flight write"
     {
         std::jthread accepting([&] { acceptor.accept(peer); });
         client.connect(peer_ep, nullptr, onDisc,
-                       {.timeout_msec = timeout_msec, .send_buffer_size = 4096});
+                       nullptr, {.timeout_msec = timeout_msec, .send_buffer_size = 4096});
     }
 
     /* Far more than the send buffer plus the peer's receive window, so async_write cannot
@@ -373,7 +374,7 @@ TEST_CASE("tcp_session: is_connected() is false once a stop has been requested",
     std::thread acc([&] { acceptor.accept(peer); });
 
     tcp_client client;
-    client.connect(ep, nullptr, nullptr, {.timeout_msec = 30000, .send_buffer_size = 4096});
+    client.connect(ep, nullptr, nullptr, nullptr, {.timeout_msec = 30000, .send_buffer_size = 4096});
     acc.join();
 
     REQUIRE(client.session().state() == tcp_session::state_t::running);
@@ -418,7 +419,7 @@ TEST_CASE("tcp_client: disconnect() waits out a teardown already in progress",
     std::thread acc([&] { acceptor.accept(peer); });
 
     tcp_client client;
-    client.connect(ep, nullptr, nullptr, {.timeout_msec = 1000, .send_buffer_size = 4096});
+    client.connect(ep, nullptr, nullptr, nullptr, {.timeout_msec = 1000, .send_buffer_size = 4096});
     acc.join();
 
     /* the peer never reads, so this write stays in flight and the graceful stop cannot complete */
@@ -474,7 +475,7 @@ TEST_CASE("tcp_session: pending_bytes() counts what the peer has not taken",
     tcp_client client;
     {
         std::jthread accepting([&] { acceptor.accept(peer); });
-        client.connect(peer_ep, nullptr, nullptr, {.timeout_msec = 0, .send_buffer_size = 4096});
+        client.connect(peer_ep, nullptr, nullptr, nullptr, {.timeout_msec = 0, .send_buffer_size = 4096});
     }
 
     auto& session = client.session();
@@ -508,7 +509,7 @@ TEST_CASE("tcp_session: write() refuses data at the high-water mark", "[sg::net:
     {
         std::jthread accepting([&] { acceptor.accept(peer); });
         client.connect(peer_ep, nullptr, nullptr,
-                       {.timeout_msec = 0,
+                       nullptr, {.timeout_msec = 0,
                         .send_buffer_size = 4096,
                         .write_high_water_mark = mark});
     }
@@ -547,7 +548,7 @@ struct deaf_peer {
                  tcp_session::options_t options) {
         std::jthread accepting([&] { acceptor.accept(socket); });
         options.send_buffer_size = 4096;
-        client.connect(ep, nullptr, std::move(onDisc), options);
+        client.connect(ep, nullptr, std::move(onDisc), nullptr, options);
     }
 
     end_point ep;
@@ -667,4 +668,400 @@ TEST_CASE("tcp_session: a graceful stop that drains everything stays clean",
 
     while (received < size)
         std::this_thread::sleep_for(std::chrono::milliseconds(1));
+}
+
+/* A raw peer on an OS-chosen port, for the half-close tests below. */
+struct raw_peer {
+    raw_peer() : acceptor(ctx, {boost::asio::ip::make_address("127.0.0.1"), 0}) {}
+
+    [[nodiscard]] end_point endpoint() const {
+        return end_point("127.0.0.1", acceptor.local_endpoint().port());
+    }
+
+    /* Reads until the stream ends; returns what arrived */
+    std::string read_to_end() {
+        std::string out;
+        std::array<char, 65536> buf;
+        boost::system::error_code ec;
+        for (;;) {
+            const auto n = socket.read_some(boost::asio::buffer(buf), ec);
+            if (ec)
+                return out;
+            out.append(buf.data(), n);
+        }
+    }
+
+    boost::asio::io_context ctx;
+    boost::asio::ip::tcp::acceptor acceptor;
+    boost::asio::ip::tcp::socket socket{ctx};
+};
+
+TEST_CASE("tcp_session: the peer finishing sending mid-drain does not cut the drain short",
+          "[sg::net::tcp_session]") {
+    scoped_deadline watchdog("a drain to a half-closed peer did not finish");
+
+    constexpr size_t size = 8u << 20;
+    raw_peer peer;
+    peer.acceptor.set_option(boost::asio::socket_base::receive_buffer_size(4096));
+
+    std::atomic<bool> stop_requested{false};
+    std::string received;
+    std::jthread peer_thread([&] {
+        peer.acceptor.accept(peer.socket);
+        while (!stop_requested)
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        std::this_thread::sleep_for(std::chrono::milliseconds(100)); // the drain is stalled on us
+
+        /* finished sending, but still reading */
+        peer.socket.shutdown(boost::asio::socket_base::shutdown_send);
+        received = peer.read_to_end();
+    });
+
+    std::exception_ptr disconnect_ex;
+    tcp_client client;
+    client.connect(peer.endpoint(), nullptr,
+                   [&](tcp_session&, std::exception_ptr ex) { disconnect_ex = ex; },
+                   nullptr, {.timeout_msec = 0, .send_buffer_size = 4096});
+
+    auto& session = client.session();
+    session.write(std::string(size, 'x'));
+    session.stop_async(); // no onPeerFinishedSending: this must hold without opting in
+    stop_requested = true;
+    session.wait_until_stopped();
+    peer_thread.join();
+
+    REQUIRE(received.size() == size);
+    REQUIRE(session.pending_bytes() == 0);
+    REQUIRE(disconnect_ex == nullptr);
+}
+
+TEST_CASE("tcp_session: with onPeerFinishedSending, the session stays up to reply",
+          "[sg::net::tcp_session]") {
+    scoped_deadline watchdog("a half-closed session never replied");
+
+    raw_peer peer;
+    std::string peer_received;
+    std::jthread peer_thread([&] {
+        peer.acceptor.accept(peer.socket);
+        boost::asio::write(peer.socket, boost::asio::buffer(std::string("request")));
+        peer.socket.shutdown(boost::asio::socket_base::shutdown_send);
+        peer_received = peer.read_to_end();
+    });
+
+    std::string data;
+    std::string data_at_finish;
+    std::atomic<int> finished{0};
+    std::atomic<bool> connected_at_finish{false};
+    std::exception_ptr disconnect_ex;
+    std::atomic<bool> disconnected{false};
+
+    tcp_client client;
+    client.connect(
+        peer.endpoint(),
+        [&](tcp_session&, const std::byte* d, size_t n) {
+            data.append(reinterpret_cast<const char*>(d), n);
+        },
+        [&](tcp_session&, std::exception_ptr ex) {
+            disconnect_ex = ex;
+            disconnected = true;
+        },
+        [&](tcp_session& s) {
+            ++finished;
+            data_at_finish = data;              // every byte was reported before this
+            connected_at_finish = s.is_connected();
+            s.write("reply");                   // still writable
+            s.stop_async();                     // drains the reply, then ends cleanly
+        },
+        {});
+
+    peer_thread.join();
+    while (!disconnected)
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+
+    REQUIRE(finished == 1);
+    REQUIRE(data_at_finish == "request");
+    REQUIRE(connected_at_finish);
+    REQUIRE(peer_received == "reply");
+    REQUIRE(disconnect_ex == nullptr);
+}
+
+TEST_CASE("tcp_session: without onPeerFinishedSending, the peer finishing ends the session",
+          "[sg::net::tcp_session]") {
+    scoped_deadline watchdog("a half-closed session without the callback never ended");
+
+    raw_peer peer;
+    std::jthread peer_thread([&] {
+        peer.acceptor.accept(peer.socket);
+        peer.socket.shutdown(boost::asio::socket_base::shutdown_send);
+        peer.read_to_end();
+    });
+
+    std::exception_ptr disconnect_ex;
+    std::atomic<bool> disconnected{false};
+    tcp_client client;
+    client.connect(peer.endpoint(), nullptr, [&](tcp_session&, std::exception_ptr ex) {
+        disconnect_ex = ex;
+        disconnected = true;
+    });
+
+    while (!disconnected)
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+
+    // unchanged behaviour: the end of file is the reason
+    REQUIRE(disconnect_ex != nullptr);
+    try {
+        std::rethrow_exception(disconnect_ex);
+    } catch (const boost::system::system_error& e) {
+        REQUIRE(e.code() == boost::asio::error::eof);
+    }
+}
+
+TEST_CASE("tcp_session: a half-closed session notices a peer that has gone when it writes",
+          "[sg::net::tcp_session]") {
+    scoped_deadline watchdog("writing to a vanished peer never failed");
+
+    raw_peer peer;
+    std::jthread peer_thread([&] {
+        peer.acceptor.accept(peer.socket);
+        peer.socket.close(); // gone altogether, not just finished sending
+    });
+
+    std::exception_ptr disconnect_ex;
+    std::atomic<bool> disconnected{false};
+    std::atomic<bool> finished{false};
+    tcp_client client;
+    client.connect(
+        peer.endpoint(), nullptr,
+        [&](tcp_session&, std::exception_ptr ex) {
+            disconnect_ex = ex;
+            disconnected = true;
+        }, [&](tcp_session&) { finished = true; },
+        {});
+
+    while (!finished)
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+
+    /* The first write can still be taken by the kernel; the peer answers it with a reset, and a
+     * later one fails */
+    auto& session = client.session();
+    while (!disconnected) {
+        try {
+            session.write("hello");
+        } catch (const std::runtime_error&) {
+            // the session went down between the check and the write
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+
+    REQUIRE(disconnect_ex != nullptr);
+}
+
+TEST_CASE("tcp_session: a throwing onPeerFinishedSending ends the session with its exception",
+          "[sg::net::tcp_session]") {
+    scoped_deadline watchdog("a throwing onPeerFinishedSending never ended the session");
+
+    raw_peer peer;
+    std::jthread peer_thread([&] {
+        peer.acceptor.accept(peer.socket);
+        peer.socket.shutdown(boost::asio::socket_base::shutdown_send);
+        peer.read_to_end();
+    });
+
+    std::exception_ptr disconnect_ex;
+    std::atomic<bool> disconnected{false};
+    tcp_client client;
+    client.connect(
+        peer.endpoint(), nullptr,
+        [&](tcp_session&, std::exception_ptr ex) {
+            disconnect_ex = ex;
+            disconnected = true;
+        }, [](tcp_session&) { throw std::logic_error("boom"); },
+        {});
+
+    while (!disconnected)
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+
+    REQUIRE_THROWS_AS(std::rethrow_exception(disconnect_ex), std::logic_error);
+}
+
+TEST_CASE("tcp_session: onPeerFinishedSending is not called while a graceful stop drains",
+          "[sg::net::tcp_session]") {
+    /* The callback's usual "write the reply" cannot work once a stop is under way, and used to cut
+     * the drain short when it threw */
+    scoped_deadline watchdog("a drain to a half-closed peer, with the callback set, did not finish");
+
+    constexpr size_t size = 8u << 20;
+    raw_peer peer;
+    peer.acceptor.set_option(boost::asio::socket_base::receive_buffer_size(4096));
+
+    std::atomic<bool> stop_requested{false};
+    std::string received;
+    std::jthread peer_thread([&] {
+        peer.acceptor.accept(peer.socket);
+        while (!stop_requested)
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        std::this_thread::sleep_for(std::chrono::milliseconds(100)); // the drain is stalled on us
+        peer.socket.shutdown(boost::asio::socket_base::shutdown_send);
+        received = peer.read_to_end();
+    });
+
+    std::exception_ptr disconnect_ex;
+    std::atomic<int> finished{0};
+    tcp_client client;
+    client.connect(
+        peer.endpoint(), nullptr, [&](tcp_session&, std::exception_ptr ex) { disconnect_ex = ex; },
+        [&](tcp_session& s) {
+            ++finished;
+            s.write("reply");
+            s.stop_async();
+        },
+        {.timeout_msec = 0, .send_buffer_size = 4096});
+
+    auto& session = client.session();
+    session.write(std::string(size, 'x'));
+    session.stop_async();
+    stop_requested = true;
+    session.wait_until_stopped();
+    peer_thread.join();
+
+    REQUIRE(finished == 0);
+    REQUIRE(received.size() == size);
+    REQUIRE(disconnect_ex == nullptr);
+}
+
+TEST_CASE("tcp_session: a half-closed session keeps itself alive until it ends",
+          "[sg::net::tcp_session]") {
+    /* Nothing but its own coroutines holds this session, as a fire-and-forget caller would leave
+     * it. Once the peer finishes sending there is no reader left to hold it, and it used to be
+     * destroyed while still running. */
+    scoped_deadline watchdog("an unowned half-closed session did not end");
+
+    boost::asio::io_context ctx;
+    auto work = boost::asio::make_work_guard(ctx);
+    std::jthread io([&] { ctx.run(); });
+
+    /* released on the way out even if a REQUIRE fails, so that `io` can be joined */
+    struct release_work {
+        decltype(work)& guard;
+        ~release_work() { guard.reset(); }
+    } release{work};
+
+    boost::asio::ip::tcp::acceptor acceptor(ctx, {boost::asio::ip::make_address("127.0.0.1"), 0});
+    boost::asio::ip::tcp::socket peer(ctx);
+    peer.connect(acceptor.local_endpoint());
+
+    std::atomic<tcp_session*> half_closed{nullptr};
+    std::weak_ptr<tcp_session> watch; // set on the strand, before half_closed is published
+    std::atomic<bool> disconnected{false};
+    std::exception_ptr disconnect_ex;
+    {
+        auto session = tcp_session::create(
+            ctx, acceptor.accept(), {},
+            tcp_session::Callbacks{
+                .onDisconnected =
+                    [&](tcp_session&, std::exception_ptr ex) {
+                        disconnect_ex = ex;
+                        disconnected = true;
+                    },
+                .onPeerFinishedSending =
+                    [&](tcp_session& s) {
+                        watch = s.weak_from_this();
+                        half_closed = &s;
+                    }},
+            {});
+        session->start();
+    } // our reference goes: only the session's own coroutines hold it now
+
+    peer.shutdown(boost::asio::socket_base::shutdown_send);
+    while (!half_closed)
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    std::this_thread::sleep_for(std::chrono::milliseconds(100));
+
+    // still alive and up, and usable: reply, then end it
+    tcp_session* session = half_closed;
+    REQUIRE(session->is_connected());
+    session->write("reply");
+    session->stop_async();
+
+    std::string received;
+    std::array<char, 64> buf;
+    boost::system::error_code ec;
+    for (;;) {
+        const auto n = peer.read_some(boost::asio::buffer(buf), ec);
+        if (ec)
+            break;
+        received.append(buf.data(), n);
+    }
+
+    while (!disconnected)
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    REQUIRE(received == "reply");
+    REQUIRE(disconnect_ex == nullptr);
+
+    /* and once it has ended, it lets itself go: nothing else held it */
+    while (!watch.expired())
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+}
+
+TEST_CASE("tcp_session: a stop landing during onPeerFinishedSending does not cut its drain short",
+          "[sg::net::tcp_session]") {
+    /* The callback is running when another thread asks for a graceful stop with data still
+     * queued. The reply the callback then writes is refused (a throw), and that must not turn the
+     * stop into a forced one. */
+    scoped_deadline watchdog("a stop racing onPeerFinishedSending did not finish");
+
+    constexpr size_t size = 8u << 20;
+    raw_peer peer;
+    peer.acceptor.set_option(boost::asio::socket_base::receive_buffer_size(4096));
+
+    /* one-way flags, each set once and waited on by any number of threads */
+    std::atomic<bool> in_callback{false};
+    std::atomic<bool> stop_done{false};
+    auto wait_for = [](std::atomic<bool>& flag) {
+        while (!flag.load())
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    };
+    std::atomic<bool> write_refused{false};
+    std::exception_ptr disconnect_ex;
+
+    tcp_client client;
+    std::string received;
+    std::jthread peer_thread([&] {
+        peer.acceptor.accept(peer.socket);
+        std::this_thread::sleep_for(std::chrono::milliseconds(100)); // the write is stalled on us
+        peer.socket.shutdown(boost::asio::socket_base::shutdown_send);
+        wait_for(in_callback); // the session is inside onPeerFinishedSending...
+        wait_for(stop_done);   // ...and a stop has been asked for: now drain
+        received = peer.read_to_end();
+    });
+
+    client.connect(
+        peer.endpoint(), nullptr, [&](tcp_session&, std::exception_ptr ex) { disconnect_ex = ex; },
+        [&](tcp_session& s) {
+            in_callback = true;
+            wait_for(stop_done); // wait for the other thread's stop_async()
+            try {
+                s.write("reply");
+            } catch (const std::runtime_error&) {
+                write_refused = true;
+                throw; // let it escape, as a callback that does not expect it would
+            }
+        },
+        {.timeout_msec = 0, .send_buffer_size = 4096});
+
+    auto& session = client.session();
+    session.write(std::string(size, 'x'));
+
+    wait_for(in_callback);
+    session.stop_async(); // the writer is busy, so this drains: stop_requested
+    const auto state_after_stop = session.state();
+    stop_done = true; // released before the REQUIRE, so a failure cannot leave the callback waiting
+    REQUIRE(state_after_stop == tcp_session::state_t::stop_requested);
+
+    session.wait_until_stopped();
+    peer_thread.join();
+
+    REQUIRE(write_refused);
+    REQUIRE(received.size() == size); // the drain was not cut short
+    REQUIRE(disconnect_ex == nullptr);
 }

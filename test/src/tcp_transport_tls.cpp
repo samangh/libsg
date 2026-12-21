@@ -5,6 +5,7 @@
 #include "helpers.h"
 
 #include <atomic>
+#include <memory>
 #include <boost/asio.hpp>
 #include <boost/asio/ssl.hpp>
 #include <chrono>
@@ -168,7 +169,7 @@ TEST_CASE("tls: data survives a round trip in both directions", "[sg::net::tls]"
             client_received.append(reinterpret_cast<const char*>(data), size);
             got_reply = true;
         },
-        nullptr, {}, tls_transport_factory(certs.trusting_client()));
+        nullptr, nullptr, {}, tls_transport_factory(certs.trusting_client()));
 
     REQUIRE(client.is_connected());
 
@@ -210,7 +211,7 @@ TEST_CASE("tls: a graceful stop is reported as a clean disconnection", "[sg::net
             disconnect_ex = ex;
             disconnected = true;
         },
-        {}, tls_transport_factory(certs.trusting_client()));
+        nullptr, {}, tls_transport_factory(certs.trusting_client()));
 
     REQUIRE(client.is_connected());
 
@@ -269,7 +270,7 @@ static boost::system::error_code peer_stream_end(const cert_files& certs,
     config.shutdown_timeout_msec = 5000; // deliberately long, so any wait would be obvious
 
     tcp_client client;
-    client.connect(ep, nullptr, nullptr, {}, tls_transport_factory(config));
+    client.connect(ep, nullptr, nullptr, nullptr, {}, tls_transport_factory(config));
     REQUIRE(client.is_connected());
 
     const auto start = std::chrono::steady_clock::now();
@@ -359,7 +360,7 @@ TEST_CASE("tls: forcing a stop escalates a graceful stop already under way", "[s
     tcp_client client;
     client.connect(
         ep, nullptr,
-        [&](tcp_session&, std::exception_ptr ex) { disconnect_ex = ex; ++disconnects; }, {},
+        [&](tcp_session&, std::exception_ptr ex) { disconnect_ex = ex; ++disconnects; }, nullptr, {},
         tls_transport_factory(config));
     REQUIRE(client.is_connected());
 
@@ -387,7 +388,7 @@ TEST_CASE("tls: check google HTTTPS get rquest", "[sg::net::tls]") {
             sem.release();
         };
 
-    client.connect({"google.com", 443}, on_data_available, nullptr, {},
+    client.connect({"google.com", 443}, on_data_available, nullptr, nullptr, {},
                    sg::net::tls_transport_factory(sg::net::tls_client_config("google.com")));
 
     client.session().write("GET / HTTP/1.1\r\n"
@@ -411,7 +412,7 @@ TEST_CASE("tls: a certificate for the wrong name is refused", "[sg::net::tls]") 
      * hostname check the handshake would sail through. */
     tcp_client client;
     REQUIRE_THROWS(client.connect(ep, nullptr, nullptr,
-                                  {}, tls_transport_factory(certs.trusting_client("wrong.example"))));
+                                  nullptr, {}, tls_transport_factory(certs.trusting_client("wrong.example"))));
     REQUIRE_FALSE(client.is_connected());
 
     server.stop_async();
@@ -428,7 +429,7 @@ TEST_CASE("tls: an untrusted certificate is refused", "[sg::net::tls]") {
     /* tls_client_config() trusts only the system store, which has never heard of our
      * self-signed certificate, so this must fail closed. */
     tcp_client client;
-    REQUIRE_THROWS(client.connect(ep, nullptr, nullptr, {}, tls_transport_factory(tls_client_config("localhost"))));
+    REQUIRE_THROWS(client.connect(ep, nullptr, nullptr, nullptr, {}, tls_transport_factory(tls_client_config("localhost"))));
     REQUIRE_FALSE(client.is_connected());
 
     server.stop_async();
@@ -450,7 +451,7 @@ TEST_CASE("tls: a peer that never handshakes times out", "[sg::net::tls]") {
     const auto start = std::chrono::steady_clock::now();
 
     tcp_client client;
-    REQUIRE_THROWS_AS(client.connect(ep, nullptr, nullptr, {}, tls_transport_factory(config)),
+    REQUIRE_THROWS_AS(client.connect(ep, nullptr, nullptr, nullptr, {}, tls_transport_factory(config)),
                       sg::exceptions::net::time_out);
 
     const auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(
@@ -553,7 +554,7 @@ TEST_CASE("tls: writes are refused until the handshake completes", "[sg::net::tl
             received.append(reinterpret_cast<const char*>(data), size);
             got_reply.store(true, std::memory_order::release);
         },
-        nullptr, {}, tls_transport_factory(certs.trusting_client()));
+        nullptr, nullptr, {}, tls_transport_factory(certs.trusting_client()));
 
     /* The handshake has landed by the time connect() returns, so the session that refused a write
      * mid-handshake is now usable and a normal round trip goes through. */
@@ -612,7 +613,7 @@ TEST_CASE("tls: full-duplex traffic survives a multi-threaded pool", "[sg::net::
         [&](tcp_session&, const std::byte*, size_t size) {
             client_received.fetch_add(size, std::memory_order::relaxed);
         },
-        nullptr, {}, tls_transport_factory(certs.trusting_client()));
+        nullptr, nullptr, {}, tls_transport_factory(certs.trusting_client()));
 
     REQUIRE(client.is_connected());
 
@@ -661,7 +662,7 @@ TEST_CASE("tls: OnSessionNegotiated fires after the handshake, before data", "[s
         {.make_transport = certs.server_factory()});
 
     tcp_client client;
-    client.connect(ep, nullptr, nullptr, {}, tls_transport_factory(certs.trusting_client()));
+    client.connect(ep, nullptr, nullptr, nullptr, {}, tls_transport_factory(certs.trusting_client()));
     REQUIRE(client.is_connected());
 
     client.session().write("ping");
@@ -716,4 +717,77 @@ TEST_CASE("tls: dont_read is rejected", "[sg::net::tls]") {
                             tls_transport_factory(tls_server_config(certs.cert(), certs.key())),
                             callbacks, {.dont_read = true}),
         std::invalid_argument);
+}
+
+TEST_CASE("tls: OnSessionPeerFinishedSending lets the server reply after a close_notify",
+          "[sg::net::tls]") {
+    /* A TLS client half-closes by sending close_notify and reading on. asio's ssl::stream cannot do
+     * that (its shutdown also waits for the peer's close_notify), so the client is raw OpenSSL over a
+     * blocking socket. It does not verify the certificate: that is not what this tests. */
+    scoped_deadline dl("tls half-close deadline");
+    cert_files certs;
+
+    std::mutex mutex;
+    std::string request;
+    std::exception_ptr disconnect_ex;
+    std::atomic<bool> disconnected{false};
+
+    tcp_server::CallBacks cb;
+    cb.OnSessionDataAvailable = [&](tcp_server&, auto, const std::byte* d, size_t n) {
+        std::lock_guard lock(mutex);
+        request.append(reinterpret_cast<const char*>(d), n);
+    };
+    cb.OnSessionPeerFinishedSending = [&](tcp_server& srv, auto id) {
+        std::string got;
+        {
+            std::lock_guard lock(mutex);
+            got = request;
+        }
+        srv.write(id, "reply:" + got); // written after the client's close_notify
+        srv.disconnect(id);
+    };
+    cb.OnDisconnected = [&](tcp_server&, auto, std::exception_ptr ex) {
+        disconnect_ex = ex;
+        disconnected = true;
+    };
+
+    tcp_server server;
+    server.start({end_point("127.0.0.1", 0)}, cb, {.make_transport = certs.server_factory()});
+    const auto port = server.local_endpoints().front().port;
+
+    boost::asio::io_context ctx;
+    boost::asio::ip::tcp::socket socket(ctx);
+    socket.connect({boost::asio::ip::make_address("127.0.0.1"), port});
+
+    std::unique_ptr<SSL_CTX, decltype(&::SSL_CTX_free)> ssl_ctx(::SSL_CTX_new(::TLS_client_method()),
+                                                                &::SSL_CTX_free);
+    std::unique_ptr<SSL, decltype(&::SSL_free)> ssl(::SSL_new(ssl_ctx.get()), &::SSL_free);
+    REQUIRE(::SSL_set_fd(ssl.get(), static_cast<int>(socket.native_handle())) == 1);
+    REQUIRE(::SSL_connect(ssl.get()) == 1);
+    REQUIRE(::SSL_write(ssl.get(), "ping", 4) == 4);
+    REQUIRE(::SSL_shutdown(ssl.get()) == 0); // our close_notify is sent; theirs is not in yet
+
+    std::string reply;
+    int err = SSL_ERROR_NONE;
+    for (;;) {
+        char buf[1024];
+        const int n = ::SSL_read(ssl.get(), buf, sizeof(buf));
+        if (n <= 0) {
+            err = ::SSL_get_error(ssl.get(), n);
+            break;
+        }
+        reply.append(buf, static_cast<size_t>(n));
+    }
+
+    REQUIRE(reply == "reply:ping");
+#ifndef _WIN32
+    REQUIRE(err == SSL_ERROR_ZERO_RETURN); // ended by the server's own close_notify
+#endif
+
+    while (!disconnected)
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    REQUIRE(disconnect_ex == nullptr);
+
+    server.stop_async();
+    server.future_get_once();
 }

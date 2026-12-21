@@ -63,6 +63,7 @@ class SG_NET_EXPORT tcp_server {
     CREATE_CALLBACK(session_negotiated_cb_t, void(tcp_server&, session_id_t))
     CREATE_CALLBACK(session_data_available_cb_t, void(tcp_server&, session_id_t, const std::byte*, size_t))
     CREATE_CALLBACK(session_disconnected_cb_t, void(tcp_server&, session_id_t, std::exception_ptr))
+    CREATE_CALLBACK(session_peer_finished_sending_cb_t, void(tcp_server&, session_id_t))
 
     struct CallBacks {
         started_listening_cb_t OnStartedListening{};
@@ -79,6 +80,16 @@ class SG_NET_EXPORT tcp_server {
 
         session_data_available_cb_t OnSessionDataAvailable{};
         session_disconnected_cb_t OnDisconnected{};
+
+        /* Fired once a session's peer has finished sending (it shut down its sending side), after
+         * its last OnSessionDataAvailable. Runs on the session's strand.
+         *
+         * Setting it opts every session in to half-close: the session stays up for writing, and
+         * ends when you disconnect() it (typically once the reply is written) or when a write to
+         * it fails. Left unset, the peer finishing ends the session at once, as it always did,
+         * and OnDisconnected gets the end-of-file error. See
+         * tcp_session::Callbacks::onPeerFinishedSending. */
+        session_peer_finished_sending_cb_t OnSessionPeerFinishedSending{};
     };
 
     struct options_t {

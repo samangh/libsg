@@ -477,6 +477,14 @@ tcp_server::listener(std::shared_ptr<boost::asio::ip::tcp::acceptor> acceptor,
                         m_callbacks.OnSessionCreated.invoke(*this, id);
                 };
 
+                /* Only handed to the session if the user set one: a session's callback being set is
+                 * what opts it in to half-close (see OnSessionPeerFinishedSending) */
+                tcp_session::Callbacks::OnPeerFinishedSending onPeerFinished;
+                if (m_callbacks.OnSessionPeerFinishedSending)
+                    onPeerFinished = [this, id](tcp_session&) {
+                        m_callbacks.OnSessionPeerFinishedSending.invoke(*this, id);
+                    };
+
                 auto sess = tcp_session::create(
                     m_context->context(),
                     std::move(socket),
@@ -485,7 +493,8 @@ tcp_server::listener(std::shared_ptr<boost::asio::ip::tcp::acceptor> acceptor,
                         .onConnected = onConn,
                         .onNegotiated = onNegotiated,
                         .onDisconnected = onSessionDisconnected,
-                        .onDataAvailable = onData
+                        .onDataAvailable = onData,
+                        .onPeerFinishedSending = onPeerFinished
                     },
                     m_options.session_options);
 

@@ -61,6 +61,7 @@ class SG_NET_EXPORT tcp_session : public std::enable_shared_from_this<tcp_sessio
         CREATE_CALLBACK(OnNegotiated, void(tcp_session&))
         CREATE_CALLBACK(OnDisconnected, void(tcp_session&, std::exception_ptr))
         CREATE_CALLBACK(OnDataAvailable, void(tcp_session&, const std::byte*, size_t))
+        CREATE_CALLBACK(OnPeerFinishedSending, void(tcp_session&))
 
         /** Callbacks:
          *
@@ -70,11 +71,26 @@ class SG_NET_EXPORT tcp_session : public std::enable_shared_from_this<tcp_sessio
          *    finishes its handshake, or immediately for a plain one (whose negotiation is a no-op).
          *    Fires after onConnected and before the first onDataAvailable, with the session in the
          *    `running` state so it accepts write(). Not called if the handshake fails or a stop
-         *    races it -- onDisconnected carries the reason in that case. */
+         *    races it -- onDisconnected carries the reason in that case.
+         *
+         *  - onPeerFinishedSending
+         *
+         *    Setting it opts in to half-close: the session stays `running` even if the peer seends
+         *    EOF on read, so write() still works. Session stays connected and it is ended by you
+         *    (stop_async(), which drains as usual and reports a clean disconnection) or by a write
+         *    failing. Nothing more is read, so a peer that has gone altogether is only noticed when
+         *    you write to it. Typically: send the reply, then stop_async().
+         *
+         *    Only called while the session is `running`. If a stop is already under way when the
+         *    peer finishes, it is not called.
+         *
+         *    Left unset, the peer finishing sending ends the session at once, and onDisconnected
+         *    is handed the end-of-file error, as it always was. */
         OnConnected onConnected{};
         OnNegotiated onNegotiated{};
         OnDisconnected onDisconnected{};
         OnDataAvailable onDataAvailable{};
+        OnPeerFinishedSending onPeerFinishedSending{};
     };
 
     // For legacy
@@ -211,6 +227,10 @@ class SG_NET_EXPORT tcp_session : public std::enable_shared_from_this<tcp_sessio
     std::atomic<state_t> m_state{state_t::stopped};
     std::atomic_flag m_start_called{};
 
+    /* Keeps the session alive while it is half-closed: up for writing, with no reader coroutine
+     * left to hold it (that is what normally does). Set by reader() and released by close_impl(),
+     * both on the strand. */
+    std::shared_ptr<tcp_session> m_self_while_half_closed;
     mutable std::mutex m_exception_mutex;
     std::exception_ptr m_exception;
 

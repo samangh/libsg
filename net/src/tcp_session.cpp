@@ -445,9 +445,16 @@ void tcp_session::close_impl() {
     /* The session is finished, so the io_context is free to drain on our account. Released last:
      * everything above still had to be able to run on the context. */
     m_work_guard.reset();
+
+    /* Safe to drop here even if it is the last reference of our own: whoever runs close_impl()
+     * (close()'s dispatch, close_gracefully()) holds another for the duration. */
+    m_self_while_half_closed.reset();
 }
 
 boost::asio::awaitable<void> tcp_session::reader() {
+    bool peer_finished = false; // the peer finished sending, and the session stays up (half-close)
+    bool draining = false;      // the peer finished sending while a graceful stop drains
+
     /* reader() and writer() share m_strand, but that does NOT serialise their I/O. A strand
      * gates handler *execution* (one handler on a CPU at a time), not operation *pendency*:
      * it is released the moment a coroutine hits co_await. So while a write is pending the
@@ -487,6 +494,21 @@ boost::asio::awaitable<void> tcp_session::reader() {
                     m_callbacks.onDataAvailable.invoke(*this, data.get(), n);
             }
         }
+    } catch (const boost::system::system_error& ex) {
+        /* Three ways to react if EOF is recevied:
+         *
+         *  - if a graceful stop is requested, let the writer close the session
+         *  - the user opted in to half-close by setting onPeerFinishedSending, and the session is
+         *    running: it stays up for writing.
+         *  - otherwise close the sessin */
+        const auto state = m_state.load(std::memory_order::acquire);
+        if (ex.code() == boost::asio::error::eof && state == state_t::stop_requested)
+            draining = true;
+        else if (ex.code() == boost::asio::error::eof && state == state_t::running &&
+                 m_callbacks.onPeerFinishedSending)
+            peer_finished = true;
+        else
+            record_error();
     } catch (...) {
         /* if clean closing, do not throw error
          *
@@ -494,6 +516,39 @@ boost::asio::awaitable<void> tcp_session::reader() {
          * cause the reader to throw.
          */
         record_error();
+    }
+
+    if (draining)
+        co_return; /* the writer owns the rest of the session's life */
+
+    if (peer_finished) {
+        /* The session stays up with no reader, and the reader was what kept it alive (see
+         * spawn()): hold on to ourselves until close_impl(). Taken before the callback, as a
+         * callback that throws, or calls stop_async_force(), can run close_impl() inline. */
+        m_self_while_half_closed = shared_from_this();
+
+        try {
+            m_callbacks.onPeerFinishedSending.invoke(*this);
+        } catch (...) {
+            /* A graceful stop from another thread may have landed while the callback ran, and a
+             * write() it then made was refused. Forcing the session closed now would cut that
+             * stop's drain short; it is already ending the session, so let it. */
+            if (m_state.load(std::memory_order::acquire) == state_t::stop_requested) {
+                try {
+                    throw;
+                } catch (const std::exception& ex) {
+                    sg::debug::write_trace(
+                        "tcp_session: onPeerFinishedSending() threw during a stop: {}", ex.what());
+                } catch (...) {
+                    sg::debug::write_trace("tcp_session: onPeerFinishedSending() threw during a stop");
+                }
+            } else {
+                /* as a throwing onDataAvailable does: the exception is why the session ends */
+                record_error();
+                close();
+            }
+        }
+        co_return;
     }
 
     close();

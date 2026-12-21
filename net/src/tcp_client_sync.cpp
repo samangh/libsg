@@ -48,7 +48,9 @@ void tcp_client_sync::connect(const end_point& endpoint, tcp_session::options_t 
     m_client.connect(
         endpoint,
         [this](tcp_session&, const std::byte* d, size_t n) { on_data(d, n); },
-        [this](tcp_session&, std::exception_ptr ex) { on_disconnected(ex); }, options,
+        [this](tcp_session&, std::exception_ptr ex) { on_disconnected(ex); },
+        nullptr,
+        options,
         std::move(make_transport));
 }
 

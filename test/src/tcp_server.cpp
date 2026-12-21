@@ -7,7 +7,9 @@
 #include "sg/net/tcp_client_sync.h"
 #include "sg/random.h"
 
+#include <array>
 #include <atomic>
+#include <map>
 #include <boost/asio.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
@@ -1343,7 +1345,7 @@ TEST_CASE("tcp_server/tcp_session: options_t accepts designated initialisers",
     server.start({ep}, {}, {.no_threads = 2});
 
     tcp_client client;
-    client.connect(ep, nullptr, nullptr, {.timeout_msec = 500});
+    client.connect(ep, nullptr, nullptr, nullptr, {.timeout_msec = 500});
 
     REQUIRE(client.is_connected());
 }
@@ -1789,4 +1791,65 @@ TEST_CASE("tcp_server: stop_async() from OnStartedListening stops the server and
         CAPTURE(ec.message());
         REQUIRE_FALSE(ec);
     }
+}
+
+TEST_CASE("tcp_server: OnSessionPeerFinishedSending lets the server reply after the client is done",
+          "[sg::net::tcp_server]") {
+    /* "send the request, shut down sending, read the reply until EOF": without half-close the
+     * server's session would end on the client's FIN, before it could reply */
+    scoped_deadline watchdog("a half-closed client never got its reply");
+
+    std::mutex mutex;
+    std::map<tcp_server::session_id_t, std::string> requests;
+    std::exception_ptr disconnect_ex;
+    std::atomic<bool> disconnected{false};
+
+    tcp_server::CallBacks cb;
+    cb.OnSessionDataAvailable = [&](tcp_server&, auto id, const std::byte* d, size_t n) {
+        std::lock_guard lock(mutex);
+        requests[id].append(reinterpret_cast<const char*>(d), n);
+    };
+    cb.OnSessionPeerFinishedSending = [&](tcp_server& srv, auto id) {
+        std::string request;
+        {
+            std::lock_guard lock(mutex);
+            request = requests[id];
+        }
+        srv.write(id, "reply:" + request);
+        srv.disconnect(id); // drains the reply first
+    };
+    cb.OnDisconnected = [&](tcp_server&, auto, std::exception_ptr ex) {
+        disconnect_ex = ex;
+        disconnected = true;
+    };
+
+    tcp_server server;
+    server.start({end_point("127.0.0.1", 0)}, cb);
+    const auto port = server.local_endpoints().front().port;
+
+    boost::asio::io_context ctx;
+    boost::asio::ip::tcp::socket client(ctx);
+    client.connect({boost::asio::ip::make_address("127.0.0.1"), port});
+    boost::asio::write(client, boost::asio::buffer(std::string("ping")));
+    client.shutdown(boost::asio::socket_base::shutdown_send);
+
+    std::string reply;
+    std::array<char, 1024> buf;
+    boost::system::error_code ec;
+    for (;;) {
+        const auto n = client.read_some(boost::asio::buffer(buf), ec);
+        if (ec)
+            break;
+        reply.append(buf.data(), n);
+    }
+
+    REQUIRE(ec == boost::asio::error::eof); // the server ended it cleanly
+    REQUIRE(reply == "reply:ping");
+
+    while (!disconnected)
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    REQUIRE(disconnect_ex == nullptr);
+
+    server.stop_async();
+    server.future_get_once();
 }

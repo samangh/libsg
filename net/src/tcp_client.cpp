@@ -37,10 +37,8 @@ tcp_client::~tcp_client() {
         else
             disconnect();
     }
-};
-
-void tcp_client::connect(const end_point& endpoint, tcp_session::Callbacks::OnDataAvailable onReadCb,
-                         tcp_session::Callbacks::OnDisconnected onDisconnect,
+}
+void tcp_client::connect(const end_point& endpoint, tcp_session::Callbacks callbacks,
                          tcp_session::options_t options, transport_factory make_transport_cb) {
     /* The user might call connect() from the OnDisconnected callback, but that's a bad idea as it
      * can cause a deadlock */
@@ -118,9 +116,7 @@ void tcp_client::connect(const end_point& endpoint, tcp_session::Callbacks::OnDa
 
     m_session = tcp_session::create(m_context->context(), std::move(socket),
                                     std::move(make_transport_cb),
-                                    tcp_session::Callbacks{.onConnected     = nullptr,
-                                                           .onDisconnected  = onDisconnect,
-                                                           .onDataAvailable = onReadCb},
+                                    std::move(callbacks),
                                     options);
 
     /* Only a negotiated session has a handshake worth waiting on below; the session built the
@@ -155,6 +151,19 @@ void tcp_client::connect(const end_point& endpoint, tcp_session::Callbacks::OnDa
         m_session.reset();
         throw;
     }
+};
+
+void tcp_client::connect(const end_point& endpoint,
+                         tcp_session::Callbacks::OnDataAvailable onReadCb,
+                         tcp_session::Callbacks::OnDisconnected onDisconnect,
+                         tcp_session::Callbacks::OnPeerFinishedSending onPeerFinishedSending,
+                         tcp_session::options_t options, transport_factory make_transport_cb) {
+    connect(endpoint,
+            tcp_session::Callbacks{.onConnected           = {},
+                                   .onDisconnected        = onDisconnect,
+                                   .onDataAvailable       = onReadCb,
+                                   .onPeerFinishedSending = onPeerFinishedSending},
+            options, make_transport_cb);
 }
 
 bool tcp_client::is_connected() const {
