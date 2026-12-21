@@ -1,7 +1,7 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include "helpers.h"
-
+#include "sg/debug.h"
 #include <sg/net/error.h>
 #include <sg/net/tcp_client.h>
 #include <sg/net/tcp_server.h>
@@ -1006,6 +1006,9 @@ TEST_CASE("tcp_session: a half-closed session keeps itself alive until it ends",
 
 TEST_CASE("tcp_session: a stop landing during onPeerFinishedSending does not cut its drain short",
           "[sg::net::tcp_session]") {
+    /* hide trace message */
+    scoped_trace trace(sg::debug::exception_trace_mode::none);
+
     /* The callback is running when another thread asks for a graceful stop with data still
      * queued. The reply the callback then writes is refused (a throw), and that must not turn the
      * stop into a forced one. */

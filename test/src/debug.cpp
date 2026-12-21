@@ -1,3 +1,5 @@
+#include "helpers.h"
+
 #include "sg/debug.h"
 
 #include "catch2/catch_test_macros.hpp"
@@ -15,25 +17,6 @@ void test_throw(int a) {
     std::ignore = a;
     SG_THROW(std::runtime_error, "msg");
 }
-
-/* Traces into a buffer for as long as it is in scope. */
-struct scoped_trace {
-    std::shared_ptr<std::ostringstream> buffer{std::make_shared<std::ostringstream>()};
-    sg::debug::exception_trace_mode previous_mode{sg::debug::trace_mode()};
-    std::shared_ptr<std::ostream> previous_stream{sg::debug::trace_stream()};
-
-    explicit scoped_trace(sg::debug::exception_trace_mode mode) {
-        sg::debug::set_trace_stream(buffer);
-        sg::debug::set_trace_mode(mode);
-    }
-
-    ~scoped_trace() {
-        sg::debug::set_trace_mode(previous_mode);
-        sg::debug::set_trace_stream(previous_stream);
-    }
-
-    [[nodiscard]] std::string text() const { return buffer->str(); }
-};
 
 } // namespace
 
