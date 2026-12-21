@@ -1,5 +1,8 @@
 #include <catch2/catch_test_macros.hpp>
+#include <sg/net/error.h>
 #include <sg/net/net.h>
+
+#include <boost/asio/error.hpp>
 
 #include <algorithm>
 #include <array>
@@ -215,4 +218,40 @@ TEST_CASE("sg::net resolve() accepts an IP literal", "[sg::net]") {
     /* IPv4 only: the resolver asks for address_configured, so "::1" fails on a host (or CI
      * container) without IPv6 configured */
     REQUIRE(sg::net::resolve("127.0.0.1") == std::vector<std::string>{"127.0.0.1"});
+}
+
+/* A second category object with the name of Asio's misc category: it stands in for the copy a
+ * Windows DLL has of it, see sg/net/error.h */
+class misc_category_copy : public boost::system::error_category {
+  public:
+    const char* name() const noexcept override { return "asio.misc"; }
+    std::string message(int) const override { return "copy"; }
+};
+
+TEST_CASE("sg::net same_error() matches the same error", "[sg::net]") {
+    const boost::system::error_code eof = boost::asio::error::eof;
+    REQUIRE(sg::net::is_same_error(eof, boost::asio::error::eof));
+    REQUIRE(sg::net::is_same_error(boost::system::error_code{}, boost::system::error_code{}));
+}
+
+TEST_CASE("sg::net same_error() matches an error from another copy of its category",
+          "[sg::net]") {
+    static const misc_category_copy copy;
+    const boost::system::error_code eof(boost::asio::error::eof, copy);
+
+    REQUIRE_FALSE(eof == boost::asio::error::eof); // the bug same_error() is there for
+    REQUIRE(sg::net::is_same_error(eof, boost::asio::error::eof));
+    REQUIRE(sg::net::is_same_error(boost::asio::error::eof, eof));
+}
+
+TEST_CASE("sg::net same_error() tells different errors apart", "[sg::net]") {
+    const boost::system::error_code eof = boost::asio::error::eof;
+
+    // same category, different value
+    REQUIRE_FALSE(sg::net::is_same_error(eof, boost::asio::error::not_found));
+    // same value, different category
+    const boost::system::error_code generic_2(boost::asio::error::eof,
+                                              boost::system::generic_category());
+    REQUIRE_FALSE(sg::net::is_same_error(eof, generic_2));
+    REQUIRE_FALSE(sg::net::is_same_error(eof, boost::system::error_code{}));
 }

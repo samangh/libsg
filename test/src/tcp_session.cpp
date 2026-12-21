@@ -2,6 +2,7 @@
 
 #include "helpers.h"
 
+#include <sg/net/error.h>
 #include <sg/net/tcp_client.h>
 #include <sg/net/tcp_server.h>
 
@@ -16,7 +17,6 @@
 #include <semaphore>
 #include <stdexcept>
 #include <string>
-#include <string_view>
 #include <thread>
 
 #if defined(_WIN32)
@@ -813,11 +813,7 @@ TEST_CASE("tcp_session: without onPeerFinishedSending, the peer finishing ends t
     try {
         std::rethrow_exception(disconnect_ex);
     } catch (const boost::system::system_error& e) {
-        // Not `e.code() == eof`: Asio's categories have no id, so Boost compares them by address,
-        // and with BUILD_SHARED_LIBS on Windows sg_net.dll and sg_test.exe each have their own
-        // copy of the header-only misc_category
-        REQUIRE(e.code().value() == boost::asio::error::eof);
-        REQUIRE(std::string_view(e.code().category().name()) == "asio.misc");
+        REQUIRE(sg::net::is_same_error(e.code(), boost::asio::error::eof));
     }
 }
 

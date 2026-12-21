@@ -1,5 +1,6 @@
 #pragma once
 
+#include "error.h"
 #include "net.h"
 #include "sg/buffer.h"
 #include "sg/callback.h"
@@ -85,7 +86,17 @@ class SG_NET_EXPORT tcp_session : public std::enable_shared_from_this<tcp_sessio
          *    peer finishes, it is not called.
          *
          *    Left unset, the peer finishing sending ends the session at once, and onDisconnected
-         *    is handed the end-of-file error, as it always was. */
+         *    is handed the end-of-file error, as it always was.
+         *
+         *  - onDisconnected
+         *
+         *    To check which error ended the session, use sg::net::same_error() (sg/net/error.h)
+         *    rather than `==`. Boost's `==` treats two error codes as equal only if their
+         *    categories are the same object, and Asio's categories (e.g. the one
+         *    boost::asio::error::eof belongs to) are statics in its headers. On Windows a DLL and
+         *    the program that loads it each get their own copy of those, so when libsg is built
+         *    as a DLL, the code it hands you and the one you compare it with belong to different
+         *    copies, and `==` returns false even for the same error. */
         OnConnected onConnected{};
         OnNegotiated onNegotiated{};
         OnDisconnected onDisconnected{};
