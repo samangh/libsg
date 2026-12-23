@@ -187,9 +187,10 @@ class SG_NET_EXPORT tcp_session : public std::enable_shared_from_this<tcp_sessio
      *
      *  Blocks until @p func has run, and rethrows anything it throws. Runs it at once if called from
      *  there already (e.g. from a session callback). */
-    template <std::invocable<> F>
+    template <typename F>
+        requires std::invocable<F&>
     [[nodiscard]] auto run_in_executor(F&& func) {
-        using result_t = std::invoke_result_t<F&>;
+        using result_t = std::remove_cvref_t<std::invoke_result_t<F&>>;
         if constexpr (std::is_void_v<result_t>) {
             run_in_executor_impl([&] { func(); });
         } else {

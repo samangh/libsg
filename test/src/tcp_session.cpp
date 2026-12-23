@@ -191,6 +191,10 @@ TEST_CASE("tcp_session: run_in_executor() returns the result, and rethrows",
 
     REQUIRE(session.run_in_executor([&] { return session.running_in_io_thread(); }));
     REQUIRE(session.run_in_executor([] { return std::string("result"); }) == "result");
+
+    /* a reference result comes back as a copy */
+    int value = 1;
+    REQUIRE(session.run_in_executor([&]() -> int& { return value; }) == 1);
     REQUIRE_THROWS_AS(session.run_in_executor([] { throw std::domain_error("thrown"); }),
                       std::domain_error);
 }
