@@ -6,27 +6,60 @@
 
 #include "tcp_transport.h"
 
-#include <boost/asio/ssl/context.hpp>
-#include <boost/asio/ssl/stream.hpp>
+#include <sg/pimpl.h>
 
 #include <memory>
 #include <string>
 
-/* This header is what pulls OpenSSL in */
+/* OpenSSL's SSL_CTX */
+struct ssl_ctx_st;
 
 namespace sg::net {
 
 /** Which end of the TLS connection this is */
 enum class tls_role { client, server };
 
+/** @brief The certificates, keys and trust store behind TLS connections.
+ *
+ * One context can back any number of connections. It refuses anything older than TLS 1.2.
+ *
+ * Everything not covered here can be set up through @ref native_handle(), with OpenSSL, or through
+ * @c asio_ssl_context() in sg/net/asio.h, with Boost.Asio. */
+class SG_NET_EXPORT tls_context {
+  public:
+    /** An empty context for @p role: no certificate, and nothing trusted yet. */
+    explicit tls_context(tls_role role);
+    ~tls_context();
+
+    tls_context(const tls_context&) = delete;
+    tls_context& operator=(const tls_context&) = delete;
+
+    /** Loads the certificate chain to present to the peer, from a PEM file. */
+    void use_certificate_chain_file(const std::string& path);
+
+    /** Loads the private key of that certificate, from a PEM file. */
+    void use_private_key_file(const std::string& path);
+
+    /** Trusts the certificate authorities in a PEM file, on top of any trusted already. */
+    void load_verify_file(const std::string& path);
+
+    /** The OpenSSL context. */
+    [[nodiscard]] ssl_ctx_st* native_handle();
+
+  private:
+    struct impl;
+    sg::pimpl<impl> m_impl;
+    friend struct tls_context_access;
+};
+
 /** @brief Settings for TLS TCP transport. Cheap to copy and can back multiple connections.
  *
  * Prefer @ref tls_server_config() / @ref tls_client_config() unless you need to set up the
- * @c boost::asio::ssl::context yourself.
+ * context yourself.
  */
 struct tls_config {
     /** Holds the certificates, keys and trust store. Must not be null. */
-    std::shared_ptr<boost::asio::ssl::context> context;
+    std::shared_ptr<tls_context> context;
 
     tls_role role{tls_role::server};
 
@@ -43,7 +76,7 @@ struct tls_config {
 /** @brief Config for the listening end, from a PEM certificate chain and its private key.
  *
  * Client certificates are neither requested nor checked. For mutual TLS, set a verify mode and a
- * trust store on @c tls_config::context afterwards.
+ * trust store on @c tls_config::context afterwards (see @ref tls_context).
  */
 SG_NET_EXPORT tls_config tls_server_config(const std::string& cert_chain_file,
                                            const std::string& private_key_file);

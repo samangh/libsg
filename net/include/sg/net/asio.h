@@ -18,6 +18,12 @@
 #include <boost/asio/io_context.hpp>
 #include <boost/asio/ip/tcp.hpp>
 
+#ifdef LIBSG_NET_TLS
+    #include "tls.h"
+
+    #include <boost/asio/ssl/context.hpp>
+#endif
+
 #include <cstddef>
 #include <vector>
 
@@ -33,6 +39,11 @@ namespace sg::net {
  *          appear @c running. Prefer @c asio_io_pool::stop_async() over calling @c stop()
  *          directly. */
 [[nodiscard]] SG_NET_EXPORT boost::asio::io_context& asio_context(asio_io_pool& pool);
+
+#ifdef LIBSG_NET_TLS
+/** @brief The Boost.Asio SSL context inside @p context, e.g. to set a verify mode for mutual TLS. */
+[[nodiscard]] SG_NET_EXPORT boost::asio::ssl::context& asio_ssl_context(tls_context& context);
+#endif
 
 /** @brief The socket of a TCP connection, as handed to a @ref transport_factory.
  *

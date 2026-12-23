@@ -99,8 +99,7 @@ if(LIBSG_NET)
     tcp_client.h
     tcp_client_sync.h
     tcp_server.h
-    tcp_session.h
-    tls.h)
+    tcp_session.h)
 
   file(GLOB SG_NET_PUBLIC_HEADERS CONFIGURE_DEPENDS
     RELATIVE ${PROJECT_SOURCE_DIR}/net/include/sg/net

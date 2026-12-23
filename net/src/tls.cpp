@@ -1,13 +1,9 @@
 #include "sg/net/tls.h"
+#include "sg/net/asio.h"
 
-#include "sg/net/net.h"
 #include "sg/debug.h"
 
-#include "transport_timeout.h"
-
-#include <boost/asio/ssl/host_name_verification.hpp>
-#include <boost/asio/use_awaitable.hpp>
-#include <boost/asio/write.hpp>
+#include <boost/asio/ssl/context.hpp>
 
 #ifdef _WIN32
     #include <openssl/ssl.h> // for SSL_CTX_load_verify_store()
@@ -47,28 +43,58 @@ void load_system_trust_store(boost::asio::ssl::context& context) {
 
 namespace sg::net {
 
+struct tls_context::impl {
+    explicit impl(tls_role role)
+    : context(role == tls_role::server ? boost::asio::ssl::context::tls_server
+                                       : boost::asio::ssl::context::tls_client) {
+        context.set_options(baseline_options());
+    }
+
+    boost::asio::ssl::context context;
+};
+
+struct tls_context_access {
+    static boost::asio::ssl::context& get(tls_context& context) { return context.m_impl->context; }
+};
+
+tls_context::tls_context(tls_role role) : m_impl(role) {}
+tls_context::~tls_context() = default;
+
+void tls_context::use_certificate_chain_file(const std::string& path) {
+    m_impl->context.use_certificate_chain_file(path);
+}
+
+void tls_context::use_private_key_file(const std::string& path) {
+    m_impl->context.use_private_key_file(path, boost::asio::ssl::context::pem);
+}
+
+void tls_context::load_verify_file(const std::string& path) {
+    m_impl->context.load_verify_file(path);
+}
+
+ssl_ctx_st* tls_context::native_handle() { return m_impl->context.native_handle(); }
+
+boost::asio::ssl::context& asio_ssl_context(tls_context& context) {
+    return tls_context_access::get(context);
+}
+
 tls_config tls_server_config(const std::string& cert_chain_file,
                              const std::string& private_key_file) {
-    auto context =
-        std::make_shared<boost::asio::ssl::context>(boost::asio::ssl::context::tls_server);
-
-    context->set_options(baseline_options());
+    auto context = std::make_shared<tls_context>(tls_role::server);
     context->use_certificate_chain_file(cert_chain_file);
-    context->use_private_key_file(private_key_file, boost::asio::ssl::context::pem);
+    context->use_private_key_file(private_key_file);
 
     return {.context = std::move(context), .role = tls_role::server};
 }
 
 tls_config tls_client_config(std::string hostname) {
-    auto context =
-        std::make_shared<boost::asio::ssl::context>(boost::asio::ssl::context::tls_client);
-
-    context->set_options(baseline_options());
-    load_system_trust_store(*context);
+    auto context = std::make_shared<tls_context>(tls_role::client);
+    auto& asio_context = asio_ssl_context(*context);
+    load_system_trust_store(asio_context);
 
     /* Without this the handshake would succeed against any certificate at all. The name is checked
      * separately, per connection, by tls_transport. */
-    context->set_verify_mode(boost::asio::ssl::verify_peer);
+    asio_context.set_verify_mode(boost::asio::ssl::verify_peer);
 
     return {.context = std::move(context),
             .role = tls_role::client,

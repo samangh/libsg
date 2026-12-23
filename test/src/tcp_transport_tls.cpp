@@ -17,6 +17,7 @@
 #include <sg/net/tcp_client.h>
 #include <sg/net/tcp_client_sync.h>
 #include <sg/net/tcp_server.h>
+#include <sg/net/asio.h>
 #include <sg/net/tls.h>
 #include <string>
 #include <thread>
@@ -252,8 +253,8 @@ static boost::system::error_code peer_stream_end(const cert_files& certs,
      * shutdown that waited for one would sit here until it timed out. */
     std::jthread peer_thread([&] {
         acceptor.accept(peer);
-        boost::asio::ssl::stream<boost::asio::ip::tcp::socket&> stream(peer,
-                                                                      *server_config.context);
+        boost::asio::ssl::stream<boost::asio::ip::tcp::socket&> stream(
+            peer, sg::net::asio_ssl_context(*server_config.context));
         boost::system::error_code ec;
         stream.handshake(boost::asio::ssl::stream_base::server, ec);
         if (ec) {
@@ -343,8 +344,8 @@ TEST_CASE("tls: forcing a stop escalates a graceful stop already under way", "[s
      * close_notify back. */
     std::jthread peer_thread([&] {
         acceptor.accept(peer);
-        boost::asio::ssl::stream<boost::asio::ip::tcp::socket&> stream(peer,
-                                                                      *server_config.context);
+        boost::asio::ssl::stream<boost::asio::ip::tcp::socket&> stream(
+            peer, sg::net::asio_ssl_context(*server_config.context));
         boost::system::error_code ec;
         stream.handshake(boost::asio::ssl::stream_base::server, ec);
     });

@@ -18,8 +18,8 @@ namespace {
 
 boost::asio::ssl::context& checked_context(const sg::net::tls_config& config) {
     if (!config.context)
-        SG_THROW(std::invalid_argument, "sg::net::tls_config has no ssl::context");
-    return *config.context;
+        SG_THROW(std::invalid_argument, "sg::net::tls_config has no tls_context");
+    return sg::net::asio_ssl_context(*config.context);
 }
 
 } // namespace
