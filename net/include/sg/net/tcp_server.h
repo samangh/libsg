@@ -7,17 +7,14 @@
 
 #include "sg/buffer.h"
 #include "sg/callback.h"
-#include "sg/jthread.h"
+#include "sg/pimpl.h"
 
-#include <boost/asio/awaitable.hpp>
-#include <boost/asio/io_context.hpp>
-#include <boost/asio/ip/tcp.hpp>
-#include <boost/asio/steady_timer.hpp>
-
+#include <cstddef>
 #include <exception>
 #include <map>
-#include <mutex>
-#include <shared_mutex>
+#include <memory>
+#include <string_view>
+#include <vector>
 
 namespace sg::net {
 
@@ -106,7 +103,11 @@ class SG_NET_EXPORT tcp_server {
         transport_factory make_transport{};
     };
 
+    tcp_server();
     ~tcp_server();
+
+    tcp_server(const tcp_server&) = delete;
+    tcp_server& operator=(const tcp_server&) = delete;
 
     void start(std::vector<end_point> endpoints, CallBacks callbacks, options_t options);
     void start(std::vector<end_point> endpoints, CallBacks callbacks);
@@ -158,56 +159,8 @@ class SG_NET_EXPORT tcp_server {
     void disconnect_all();
 
   private:
-    std::atomic<bool> m_running {false};
-
-    mutable std::shared_mutex m_mutex;
-    std::map<session_id_t, ptr> m_sessions;
-    std::atomic<size_t> m_active_sessions{0};
-    std::atomic<size_t> m_last_id{0};
-
-    std::vector<end_point> m_endpoints;
-
-    /* What the acceptors actually bound to. This is not m_endpoints if a port of 0 was asked for */
-    std::vector<end_point> m_local_endpoints;
-
-    std::shared_ptr<sg::net::asio_io_pool> m_context;
-
-    //m_acceptors are kept for use by set_keepalive/set_timeout
-    std::vector<std::shared_ptr<boost::asio::ip::tcp::acceptor>> m_acceptors;
-    /* One retry timer per acceptor, in the same order as m_acceptors and sharing that acceptor's
-     * strand. Used by listener() to back off after a transient accept() failure. */
-    std::vector<std::shared_ptr<boost::asio::steady_timer>> m_accept_retry_timers;
-    std::atomic<size_t> m_acceptors_running_count{0};
-
-    CallBacks m_callbacks;
-    options_t m_options;
-
-    mutable std::mutex m_error_mutex;
-    std::exception_ptr m_last_error;
-
-    /* Serialises start() and the stop thread */
-    std::mutex m_mutex_start_stop;
-
-    /* lock for setting/reading m_stopping_thread */
-    std::mutex m_mutex_stop_thread;
-    std::atomic<bool> m_stop_in_operation = true;
-    std::jthread m_stopping_thread; // declared last so it's joined first
-
-    boost::asio::awaitable<void> listener(std::shared_ptr<boost::asio::ip::tcp::acceptor> acceptor,
-                                          std::shared_ptr<boost::asio::steady_timer> retry_timer);
-
-    /* Shared lookup for the id-taking public functions; throws session_not_found. */
-    [[nodiscard]] ptr find_session(session_id_t id) const;
-
-    void bind_acceptors();
-    void on_io_pool_stopped(asio_io_pool&);
-
-    /* Records the reason the listener is stopping. First writer wins: a fatal error on one
-     * acceptor stops the others, and their resulting errors must not mask the original cause. */
-    void record_error(std::exception_ptr ex);
-
-    void on_session_stopped(session_id_t id,  std::exception_ptr ex);
-
+    struct impl;
+    sg::pimpl<impl> m_impl;
 };
 
 }

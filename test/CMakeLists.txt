@@ -95,8 +95,7 @@ setup_executable(
 if(LIBSG_NET)
   # Headers that still leak, and are not checked yet
   set(SG_NET_LEAKY_HEADERS
-    error.h
-    tcp_server.h)
+    error.h)
 
   file(GLOB SG_NET_PUBLIC_HEADERS CONFIGURE_DEPENDS
     RELATIVE ${PROJECT_SOURCE_DIR}/net/include/sg/net

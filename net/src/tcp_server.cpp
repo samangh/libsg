@@ -3,16 +3,22 @@
 #include "sg/net/asio.h"
 
 #include "sg/debug.h"
+#include "sg/jthread.h"
 
 #include <boost/asio/co_spawn.hpp>
 #include <boost/asio/detached.hpp>
 #include <boost/asio/redirect_error.hpp>
 #include <boost/asio/strand.hpp>
 
+#include <boost/asio/ip/tcp.hpp>
+#include <boost/asio/steady_timer.hpp>
+
 #include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <iostream>
+#include <mutex>
+#include <shared_mutex>
 
 /* Notes:
  *
@@ -101,17 +107,93 @@ void run_callback(const std::string& name, FuncT func, Args&&... args) {
 
 namespace sg::net {
 
+struct tcp_server::impl {
+    explicit impl(tcp_server& owner) : m_owner(owner) {}
+
+    /* Handed to the user's callbacks */
+    tcp_server& m_owner;
+
+    void start(std::vector<end_point> endpoints, CallBacks callbacks, options_t options);
+    void stop_async();
+    void future_get_once() const;
+    bool is_stopped() const;
+    std::vector<end_point> local_endpoints() const;
+    bool running_in_callback_thread() const;
+    std::exception_ptr last_error() const;
+    size_t clients_count() const;
+    ptr session(session_id_t id);
+    std::map<session_id_t, ptr> sessions() const;
+    void write(session_id_t id, std::string_view data);
+    void write(session_id_t id, const void* data, size_t size);
+    void write(session_id_t id, sg::shared_c_buffer<std::byte> buffer);
+    void disconnect(session_id_t id);
+    void disconnect_all();
+
+    std::atomic<bool> m_running {false};
+
+    mutable std::shared_mutex m_mutex;
+    std::map<session_id_t, ptr> m_sessions;
+    std::atomic<size_t> m_active_sessions{0};
+    std::atomic<size_t> m_last_id{0};
+
+    std::vector<end_point> m_endpoints;
+
+    /* What the acceptors actually bound to. This is not m_endpoints if a port of 0 was asked for */
+    std::vector<end_point> m_local_endpoints;
+
+    std::shared_ptr<sg::net::asio_io_pool> m_context;
+
+    //m_acceptors are kept for use by set_keepalive/set_timeout
+    std::vector<std::shared_ptr<boost::asio::ip::tcp::acceptor>> m_acceptors;
+    /* One retry timer per acceptor, in the same order as m_acceptors and sharing that acceptor's
+     * strand. Used by listener() to back off after a transient accept() failure. */
+    std::vector<std::shared_ptr<boost::asio::steady_timer>> m_accept_retry_timers;
+    std::atomic<size_t> m_acceptors_running_count{0};
+
+    CallBacks m_callbacks;
+    options_t m_options;
+
+    mutable std::mutex m_error_mutex;
+    std::exception_ptr m_last_error;
+
+    /* Serialises start() and the stop thread */
+    std::mutex m_mutex_start_stop;
+
+    /* lock for setting/reading m_stopping_thread */
+    std::mutex m_mutex_stop_thread;
+    std::atomic<bool> m_stop_in_operation = true;
+    std::jthread m_stopping_thread; // declared last so it's joined first
+
+    boost::asio::awaitable<void> listener(std::shared_ptr<boost::asio::ip::tcp::acceptor> acceptor,
+                                          std::shared_ptr<boost::asio::steady_timer> retry_timer);
+
+    /* Shared lookup for the id-taking public functions; throws session_not_found. */
+    [[nodiscard]] ptr find_session(session_id_t id) const;
+
+    void bind_acceptors();
+    void on_io_pool_stopped(asio_io_pool&);
+
+    /* Records the reason the listener is stopping. First writer wins: a fatal error on one
+     * acceptor stops the others, and their resulting errors must not mask the original cause. */
+    void record_error(std::exception_ptr ex);
+
+    void on_session_stopped(session_id_t id,  std::exception_ptr ex);
+
+};
+
+tcp_server::tcp_server() : m_impl(*this) {}
+
 tcp_server::~tcp_server() {
-    if (running_in_callback_thread()) {
+    if (m_impl->running_in_callback_thread()) {
         sg::debug::write_trace(
             "tcp_server: ~tcp_server() called from one of the server's own threads");
         std::terminate();
     }
 
     try {
-        stop_async();
-        if (m_stopping_thread.joinable())
-            m_stopping_thread.join();
+        m_impl->stop_async();
+        if (m_impl->m_stopping_thread.joinable())
+            m_impl->m_stopping_thread.join();
     } catch (const std::exception& ex) {
         sg::debug::write_trace(
             "tcp_server: ~tcp_server() could not stop the server: {}, terminating", ex.what());
@@ -122,7 +204,38 @@ tcp_server::~tcp_server() {
     }
 }
 
-void tcp_server::stop_async() {
+void tcp_server::start(std::vector<end_point> endpoints, CallBacks callbacks, options_t options) {
+    m_impl->start(std::move(endpoints), std::move(callbacks), std::move(options));
+}
+
+void tcp_server::start(std::vector<end_point> endpoints, CallBacks callbacks) {
+    m_impl->start(std::move(endpoints), std::move(callbacks), options_t{});
+}
+
+void tcp_server::stop_async() { m_impl->stop_async(); }
+void tcp_server::future_get_once() const { m_impl->future_get_once(); }
+bool tcp_server::is_stopped() const { return m_impl->is_stopped(); }
+std::vector<end_point> tcp_server::local_endpoints() const { return m_impl->local_endpoints(); }
+bool tcp_server::running_in_callback_thread() const { return m_impl->running_in_callback_thread(); }
+std::exception_ptr tcp_server::last_error() const { return m_impl->last_error(); }
+size_t tcp_server::clients_count() const { return m_impl->clients_count(); }
+tcp_server::ptr tcp_server::session(session_id_t id) { return m_impl->session(id); }
+std::map<tcp_server::session_id_t, tcp_server::ptr> tcp_server::sessions() const {
+    return m_impl->sessions();
+}
+
+void tcp_server::write(session_id_t id, std::string_view data) { m_impl->write(id, data); }
+void tcp_server::write(session_id_t id, const void* data, size_t size) {
+    m_impl->write(id, data, size);
+}
+void tcp_server::write(session_id_t id, sg::shared_c_buffer<std::byte> buffer) {
+    m_impl->write(id, std::move(buffer));
+}
+
+void tcp_server::disconnect(session_id_t id) { m_impl->disconnect(id); }
+void tcp_server::disconnect_all() { m_impl->disconnect_all(); }
+
+void tcp_server::impl::stop_async() {
 	/* lock needed for m_stopping_thread */
     std::lock_guard lock(m_mutex_stop_thread);
 
@@ -203,11 +316,7 @@ void tcp_server::stop_async() {
     });
 }
 
-void tcp_server::start(std::vector<end_point> endpoints, CallBacks callbacks) {
-    start(std::move(endpoints), std::move(callbacks), options_t{});
-}
-
-void tcp_server::start(std::vector<end_point> endpoints, CallBacks callbacks, options_t options) {
+void tcp_server::impl::start(std::vector<end_point> endpoints, CallBacks callbacks, options_t options) {
     if (endpoints.empty())
         SG_THROW(std::invalid_argument, "tcp_server requires at least one endpoint to listen on");
 
@@ -245,7 +354,7 @@ void tcp_server::start(std::vector<end_point> endpoints, CallBacks callbacks, op
             m_local_endpoints.clear();
         }
 
-        auto stoppedTask = std::bind(&tcp_server::on_io_pool_stopped, this, std::placeholders::_1);
+        auto stoppedTask = std::bind(&impl::on_io_pool_stopped, this, std::placeholders::_1);
         m_context = asio_io_pool::create(options.no_threads, false, stoppedTask);
 
         /* start listening sockets, this is the part likely yo throw */
@@ -266,7 +375,7 @@ void tcp_server::start(std::vector<end_point> endpoints, CallBacks callbacks, op
         /* invoke this before the context starts processing accepts, so that OnStartedListening()
          * always precedes OnDataAvailable() */
         if (m_callbacks.OnStartedListening)
-            m_callbacks.OnStartedListening.invoke(*this);
+            m_callbacks.OnStartedListening.invoke(m_owner);
 
         m_context->run();
     } catch (...) {
@@ -290,7 +399,7 @@ void tcp_server::start(std::vector<end_point> endpoints, CallBacks callbacks, op
     }
 }
 
-void tcp_server::future_get_once() const noexcept(false) {
+void tcp_server::impl::future_get_once() const {
     /* Same deadlock as in ~tcp_server, but recoverable here: nothing is being destroyed, so
      * the caller can be told rather than hung. Mirrors tcp_session::wait_until_stopped(). */
     if (running_in_callback_thread())
@@ -305,27 +414,27 @@ void tcp_server::future_get_once() const noexcept(false) {
     m_running.wait(true);
 }
 
-bool tcp_server::is_stopped() const {
+bool tcp_server::impl::is_stopped() const {
     return !m_running.load(std::memory_order::acquire);
 }
 
-std::vector<end_point> tcp_server::local_endpoints() const {
+std::vector<end_point> tcp_server::impl::local_endpoints() const {
     std::shared_lock lock(m_mutex);
     return m_local_endpoints;
 }
 
-bool tcp_server::running_in_callback_thread() const {
+bool tcp_server::impl::running_in_callback_thread() const {
     /* Every server callback now runs on a thread m_context owns: the I/O workers run
      * OnSessionCreated / OnSessionDataAvailable / OnAcceptError and, through the session strand,
      * OnDisconnected; the stopped-callback thread runs OnStoppedListening. */
     return m_context && m_context->running_in_pool_thread();
 }
 
-size_t tcp_server::clients_count() const {
+size_t tcp_server::impl::clients_count() const {
     std::shared_lock lock(m_mutex);
     return m_sessions.size();
 }
-std::map<tcp_server::session_id_t, tcp_server::ptr> tcp_server::sessions() const {
+std::map<tcp_server::session_id_t, tcp_server::ptr> tcp_server::impl::sessions() const {
     std::shared_lock lock(m_mutex);
     return m_sessions;
 }
@@ -338,7 +447,7 @@ std::map<tcp_server::session_id_t, tcp_server::ptr> tcp_server::sessions() const
  * Returns by value, so the lock is not held while the caller uses the session: a session callback
  * running on the strand may re-enter the server, and the write/disconnect below can run the
  * teardown inline. */
-tcp_server::ptr tcp_server::find_session(session_id_t id) const {
+tcp_server::ptr tcp_server::impl::find_session(session_id_t id) const {
     std::shared_lock lock(m_mutex);
 
     const auto it = m_sessions.find(id);
@@ -348,25 +457,25 @@ tcp_server::ptr tcp_server::find_session(session_id_t id) const {
     return it->second;
 }
 
-void tcp_server::write(session_id_t id, std::string_view data) {
+void tcp_server::impl::write(session_id_t id, std::string_view data) {
     find_session(id)->write(data);
 }
 
-void tcp_server::write(session_id_t id, const void* data, size_t size) {
+void tcp_server::impl::write(session_id_t id, const void* data, size_t size) {
     auto ptr = sg::make_shared_c_buffer<std::byte>(size);
     std::memcpy(ptr.get(), data, size);
     write(id, ptr);
 }
 
-void tcp_server::write(session_id_t id, sg::shared_c_buffer<std::byte> buffer) {
+void tcp_server::impl::write(session_id_t id, sg::shared_c_buffer<std::byte> buffer) {
     find_session(id)->write(buffer);
 }
 
-void tcp_server::disconnect(session_id_t id) {
+void tcp_server::impl::disconnect(session_id_t id) {
     find_session(id)->stop_async();
 }
 
-void tcp_server::disconnect_all() {
+void tcp_server::impl::disconnect_all() {
     std::vector<ptr> sessions;
     {
         std::shared_lock lock(m_mutex);
@@ -376,12 +485,12 @@ void tcp_server::disconnect_all() {
     for (auto& sess : sessions) sess->stop_async();
 }
 
-tcp_server::ptr tcp_server::session(session_id_t id) {
+tcp_server::ptr tcp_server::impl::session(session_id_t id) {
     return find_session(id);
 }
 
 boost::asio::awaitable<void>
-tcp_server::listener(std::shared_ptr<boost::asio::ip::tcp::acceptor> acceptor,
+tcp_server::impl::listener(std::shared_ptr<boost::asio::ip::tcp::acceptor> acceptor,
                      std::shared_ptr<boost::asio::steady_timer> retry_timer) {
     try {
         auto backoff = accept_retry_min;
@@ -414,7 +523,7 @@ tcp_server::listener(std::shared_ptr<boost::asio::ip::tcp::acceptor> acceptor,
 
                 if (backoff == accept_retry_min || backoff >= accept_retry_max) {
                     if (m_callbacks.OnAcceptError)
-                        run_callback("OnAcceptError()", m_callbacks.OnAcceptError, *this,
+                        run_callback("OnAcceptError()", m_callbacks.OnAcceptError, m_owner,
                                      std::make_exception_ptr(boost::system::system_error(ec)));
                     else
                         sg::debug::write_trace("tcp_server: {}",
@@ -447,7 +556,7 @@ tcp_server::listener(std::shared_ptr<boost::asio::ip::tcp::acceptor> acceptor,
                 if (m_callbacks.ShouldAccept) {
                     auto peer = socket.remote_endpoint();
                     if (!m_callbacks.ShouldAccept.invoke(
-                            *this, end_point(peer.address().to_string(), peer.port())))
+                            m_owner, end_point(peer.address().to_string(), peer.port())))
                         continue;
                 }
 
@@ -459,12 +568,12 @@ tcp_server::listener(std::shared_ptr<boost::asio::ip::tcp::acceptor> acceptor,
 
                 auto onData = [this, id](tcp_session&, const std::byte* data, size_t size) {
                     if (m_callbacks.OnSessionDataAvailable)
-                        m_callbacks.OnSessionDataAvailable.invoke(*this, id, data, size);
+                        m_callbacks.OnSessionDataAvailable.invoke(m_owner, id, data, size);
                 };
 
                 auto onNegotiated = [this, id](tcp_session&) {
                     if (m_callbacks.OnSessionNegotiated)
-                        m_callbacks.OnSessionNegotiated.invoke(*this, id);
+                        m_callbacks.OnSessionNegotiated.invoke(m_owner, id);
                 };
 
                 tcp_session::Callbacks::OnConnected onConn = [this, id](tcp_session& sess) {
@@ -475,7 +584,7 @@ tcp_server::listener(std::shared_ptr<boost::asio::ip::tcp::acceptor> acceptor,
                     }
 
                     if (m_callbacks.OnSessionCreated)
-                        m_callbacks.OnSessionCreated.invoke(*this, id);
+                        m_callbacks.OnSessionCreated.invoke(m_owner, id);
                 };
 
                 /* Only handed to the session if the user set one: a session's callback being set is
@@ -483,7 +592,7 @@ tcp_server::listener(std::shared_ptr<boost::asio::ip::tcp::acceptor> acceptor,
                 tcp_session::Callbacks::OnPeerFinishedSending onPeerFinished;
                 if (m_callbacks.OnSessionPeerFinishedSending)
                     onPeerFinished = [this, id](tcp_session&) {
-                        m_callbacks.OnSessionPeerFinishedSending.invoke(*this, id);
+                        m_callbacks.OnSessionPeerFinishedSending.invoke(m_owner, id);
                     };
 
                 auto sess = make_tcp_session(
@@ -520,14 +629,14 @@ tcp_server::listener(std::shared_ptr<boost::asio::ip::tcp::acceptor> acceptor,
     m_acceptors_running_count.notify_all();
 }
 
-void tcp_server::bind_acceptors() {
+void tcp_server::impl::bind_acceptors() {
     std::vector<end_point> bound;
 
     for (const auto& e : m_endpoints) {
         boost::asio::ip::tcp::endpoint ep(boost::asio::ip::make_address(e.ip), e.port);
 
-        // We can't do this, as SO_REUSEADDR and SO_EXCLUSIVEADDRUSE  have to be set before bind()
-        // auto a = std::make_shared<boost::asio::ip::tcp::acceptor>(m_context->context(), ep);
+        // The acceptor can't be opened and bound in one go, as SO_REUSEADDR and SO_EXCLUSIVEADDRUSE
+        // have to be set before bind()
 
         // note: keep-alive and timeout will be inherited on some platforms (Linux) but not others
         // (Windows), so we set them on a per-session basis instead.
@@ -567,12 +676,12 @@ void tcp_server::bind_acceptors() {
     m_local_endpoints = std::move(bound);
 }
 
-void tcp_server::on_io_pool_stopped(asio_io_pool&) {
+void tcp_server::impl::on_io_pool_stopped(asio_io_pool&) {
     if (m_callbacks.OnStoppedListening)
-        m_callbacks.OnStoppedListening.invoke(*this, last_error());
+        m_callbacks.OnStoppedListening.invoke(m_owner, last_error());
 }
 
-void tcp_server::record_error(std::exception_ptr ex) {
+void tcp_server::impl::record_error(std::exception_ptr ex) {
     if (!ex)
         return;
 
@@ -581,15 +690,15 @@ void tcp_server::record_error(std::exception_ptr ex) {
         m_last_error = ex;
 }
 
-std::exception_ptr tcp_server::last_error() const {
+std::exception_ptr tcp_server::impl::last_error() const {
     std::lock_guard lock(m_error_mutex);
     return m_last_error;
 }
 
-void tcp_server::on_session_stopped(session_id_t id, std::exception_ptr ex) {
+void tcp_server::impl::on_session_stopped(session_id_t id, std::exception_ptr ex) {
     // decrement, whatever happens
     struct release_session {
-        tcp_server* server;
+        impl* server;
         ~release_session() {
             if (server->m_active_sessions.fetch_sub(1, std::memory_order::acq_rel) == 1)
                 server->m_active_sessions.notify_all();
@@ -597,7 +706,7 @@ void tcp_server::on_session_stopped(session_id_t id, std::exception_ptr ex) {
     } release{this};
 
     if (m_callbacks.OnDisconnected)
-        run_callback("OnDisconnected", m_callbacks.OnDisconnected, *this, id, ex);
+        run_callback("OnDisconnected", m_callbacks.OnDisconnected, m_owner, id, ex);
 
     std::unique_lock lock(m_mutex);
     m_sessions.erase(id);
