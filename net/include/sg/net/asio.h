@@ -90,11 +90,8 @@ class SG_NET_EXPORT tcp_transport {
     tcp_transport() = default;
     virtual ~tcp_transport() = default;
 
-    /* __declspec(dllexport) on a class forces its implicit copy/move assignment to be defined.
-     * But some ome transports (e.g. TLS due the ssl::stream<socket&>)don't support it.
-     *
-     * Make the base non-copyable and non-movable so derived transports' assignment operators are
-     * deleted rather than defined. */
+    /* A transport is bound to its socket for life, so it can be neither copied nor moved. Deleted
+     * here, as __declspec(dllexport) would otherwise try to define the implicit ones. */
     tcp_transport(const tcp_transport&) = delete;
     tcp_transport& operator=(const tcp_transport&) = delete;
     tcp_transport(tcp_transport&&) = delete;
