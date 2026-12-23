@@ -9,6 +9,7 @@
 #include "helpers.h"
 
 #include <atomic>
+#include <future>
 #include <chrono>
 #include <limits>
 #include <semaphore>
@@ -280,4 +281,180 @@ TEST_CASE("tcp_client: client disconnects when destructed (with shared asio_io_p
     // wait for destructor
     serverDisconnSem.acquire();
     clientDisconnSem.acquire();
+}
+
+namespace {
+/** What connect_async() reported: whether onNegotiated ran, and onDisconnected's exception. */
+struct async_result {
+    std::promise<void> connected; // set from onNegotiated, i.e. once the session is usable
+    std::promise<std::exception_ptr> disconnected;
+
+    tcp_session::Callbacks::OnNegotiated on_negotiated() {
+        return [this](tcp_session&) { connected.set_value(); };
+    }
+    tcp_session::Callbacks::OnDisconnected on_disconnected() {
+        return [this](tcp_session&, std::exception_ptr e) { disconnected.set_value(e); };
+    }
+};
+
+const auto async_wait = std::chrono::seconds(5);
+} // namespace
+
+TEST_CASE("tcp_client: connect_async(...) reports the connection, then the disconnection",
+          "[sg::net::tcp_client]") {
+    std::binary_semaphore echoed{0};
+    tcp_server server;
+    tcp_server::CallBacks callbacks;
+    callbacks.OnSessionDataAvailable = [](tcp_server& srv, tcp_server::session_id_t sess,
+                                          const std::byte* dat, size_t size) {
+        srv.write(sess, dat, size);
+    };
+    server.start({ep}, callbacks);
+
+    async_result result;
+    auto connected = result.connected.get_future();
+    auto disconnected = result.disconnected.get_future();
+    tcp_client client;
+    client.connect_async(
+        ep, tcp_session::Callbacks{
+                .onNegotiated    = result.on_negotiated(),
+                .onDisconnected  = result.on_disconnected(),
+                .onDataAvailable = [&](tcp_session&, const std::byte*, size_t) {
+                    echoed.release();
+                }});
+
+    REQUIRE(connected.wait_for(async_wait) == std::future_status::ready);
+    REQUIRE(client.is_connected());
+    client.session().write("hello");
+    REQUIRE(echoed.try_acquire_for(async_wait));
+
+    client.disconnect();
+    REQUIRE(disconnected.wait_for(async_wait) == std::future_status::ready);
+    CHECK(disconnected.get() == nullptr);
+    CHECK_FALSE(client.is_connected());
+}
+
+TEST_CASE("tcp_client: connect_async(...) reports a refused connection through onDisconnected",
+          "[sg::net::tcp_client]") {
+    async_result result;
+    auto connected = result.connected.get_future();
+    auto disconnected = result.disconnected.get_future();
+    tcp_client client;
+    client.connect_async(end_point("127.0.0.1", 4445),
+                         tcp_session::Callbacks{.onNegotiated   = result.on_negotiated(),
+                                                .onDisconnected = result.on_disconnected()});
+    // nothing listens on 4445
+
+    REQUIRE(disconnected.wait_for(async_wait) == std::future_status::ready);
+    CHECK_THROWS_AS(std::rethrow_exception(disconnected.get()), boost::system::system_error);
+    CHECK(connected.wait_for(std::chrono::seconds(0)) == std::future_status::timeout);
+    CHECK_FALSE(client.is_connected());
+}
+
+TEST_CASE("tcp_client: connect_async(...) will timeout", "[sg::net::tcp_client]") {
+    async_result result;
+    auto disconnected = result.disconnected.get_future();
+    tcp_session::options_t options;
+    options.connection_timeout_msec = 300;
+    tcp_client client;
+    client.connect_async(end_point("87.5.66.1", 53),
+                         tcp_session::Callbacks{.onNegotiated   = result.on_negotiated(),
+                                                .onDisconnected = result.on_disconnected()},
+                         options);
+
+    REQUIRE(disconnected.wait_for(async_wait) == std::future_status::ready);
+    CHECK_THROWS_AS(std::rethrow_exception(disconnected.get()), sg::exceptions::net::time_out);
+}
+
+TEST_CASE("tcp_client: can't connect while connect_async(...) is in progress",
+          "[sg::net::tcp_client]") {
+    tcp_session::options_t options;
+    options.connection_timeout_msec = 300;
+    tcp_client client;
+    client.connect_async(end_point("87.5.66.1", 53), {}, options);
+    CHECK_FALSE(client.is_connected());
+    CHECK_THROWS_AS(client.connect_async(end_point("87.5.66.1", 53), {}), std::runtime_error);
+    CHECK_THROWS_AS(client.connect(end_point("87.5.66.1", 53), nullptr, nullptr),
+                    std::runtime_error);
+}
+
+TEST_CASE("tcp_client: destructor waits for connect_async(...) to end", "[sg::net::tcp_client]") {
+    std::atomic<bool> reported{false};
+    tcp_session::options_t options;
+    options.connection_timeout_msec = 300;
+    {
+        tcp_client client;
+        client.connect_async(end_point("87.5.66.1", 53),
+                             tcp_session::Callbacks{.onDisconnected =
+                                                        [&](tcp_session&, std::exception_ptr) {
+                                                            reported = true;
+                                                        }},
+                             options);
+    }
+    CHECK(reported);
+}
+
+TEST_CASE("tcp_client: connect_async(...) from the only thread of a shared pool",
+          "[sg::net::tcp_client]") {
+    tcp_server server;
+    server.start({ep}, tcp_server::CallBacks{});
+
+    auto pool = asio_io_pool::create(1, true, nullptr);
+    pool->run();
+    async_result result;
+    auto connected = result.connected.get_future();
+    tcp_client client(pool);
+
+    // connects and starts the session on the same worker: must not block it
+    boost::asio::post(pool->context(), [&] {
+        client.connect_async(ep, tcp_session::Callbacks{.onNegotiated = result.on_negotiated()});
+    });
+
+    REQUIRE(connected.wait_for(async_wait) == std::future_status::ready);
+    CHECK(client.is_connected());
+    client.disconnect();
+}
+
+TEST_CASE("tcp_client: connect_async(...) takes a Callbacks struct", "[sg::net::tcp_client]") {
+    std::binary_semaphore echoed{0};
+    tcp_server server;
+    tcp_server::CallBacks srvCallbacks;
+    srvCallbacks.OnSessionDataAvailable = [](tcp_server& srv, tcp_server::session_id_t sess,
+                                             const std::byte* dat, size_t size) {
+        srv.write(sess, dat, size);
+    };
+    server.start({ep}, srvCallbacks);
+
+    std::atomic<bool> connectedRan{false};
+    std::atomic<bool> connectedRanFirst{false};
+    std::promise<void> negotiated;
+    auto negotiatedFuture = negotiated.get_future();
+    std::promise<std::exception_ptr> disconnected;
+    auto disconnectedFuture = disconnected.get_future();
+
+    tcp_client client;
+    client.connect_async(
+        ep, tcp_session::Callbacks{
+                .onConnected  = [&](tcp_session&) { connectedRan = true; },
+                .onNegotiated =
+                    [&](tcp_session&) {
+                        connectedRanFirst = connectedRan.load();
+                        negotiated.set_value();
+                    },
+                .onDisconnected =
+                    [&](tcp_session&, std::exception_ptr ex) { disconnected.set_value(ex); },
+                .onDataAvailable =
+                    [&](tcp_session&, const std::byte*, size_t) { echoed.release(); }});
+
+    REQUIRE(negotiatedFuture.wait_for(async_wait) == std::future_status::ready);
+    CHECK(connectedRanFirst); // onConnected is the bare TCP connection, so it runs first
+    REQUIRE(client.is_connected());
+
+    client.session().write("hello");
+    REQUIRE(echoed.try_acquire_for(async_wait));
+
+    client.disconnect();
+    REQUIRE(disconnectedFuture.wait_for(async_wait) == std::future_status::ready);
+    CHECK(disconnectedFuture.get() == nullptr);
+    CHECK_FALSE(client.is_connected());
 }

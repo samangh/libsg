@@ -15,6 +15,7 @@
 #include <optional>
 #include <semaphore>
 #include <sg/net/tcp_client.h>
+#include <future>
 #include <sg/net/tcp_client_sync.h>
 #include <sg/net/tcp_server.h>
 #include <sg/net/tls.h>
@@ -787,6 +788,61 @@ TEST_CASE("tls: OnSessionPeerFinishedSending lets the server reply after a close
     while (!disconnected)
         std::this_thread::sleep_for(std::chrono::milliseconds(1));
     REQUIRE(disconnect_ex == nullptr);
+
+    server.stop_async();
+    server.future_get_once();
+}
+
+TEST_CASE("tls: connect_async() reports connected only once the handshake is done",
+          "[sg::net::tls]") {
+    scoped_deadline dl("tls connect_async deadline");
+    cert_files certs;
+
+    tcp_server server;
+    server.start({ep}, {}, {.make_transport = certs.server_factory()});
+
+    std::promise<bool> connected; // whether the session took data when reported
+    auto connected_future = connected.get_future();
+    tcp_client client;
+    client.connect_async(ep,
+                         tcp_session::Callbacks{.onNegotiated =
+                                                    [&](tcp_session& session) {
+                                                        connected.set_value(session.is_connected());
+                                                    }},
+                         {}, tls_transport_factory(certs.trusting_client()));
+
+    REQUIRE(connected_future.get());
+    REQUIRE(client.is_connected());
+
+    client.disconnect();
+    server.stop_async();
+    server.future_get_once();
+}
+
+TEST_CASE("tls: connect_async() reports a refused handshake through onDisconnected",
+          "[sg::net::tls]") {
+    scoped_deadline dl("tls connect_async refused deadline");
+    cert_files certs;
+
+    tcp_server server;
+    server.start({ep}, {}, {.make_transport = certs.server_factory()});
+
+    std::atomic_bool connected{false};
+    std::promise<std::exception_ptr> disconnected;
+    auto disconnected_future = disconnected.get_future();
+    tcp_client client;
+    client.connect_async(
+        ep,
+        tcp_session::Callbacks{.onNegotiated   = [&](tcp_session&) { connected = true; },
+                               .onDisconnected =
+                                   [&](tcp_session&, std::exception_ptr ex) {
+                                       disconnected.set_value(ex);
+                                   }},
+        {}, tls_transport_factory(certs.trusting_client("wrong.example")));
+
+    REQUIRE(disconnected_future.get() != nullptr);
+    REQUIRE_FALSE(connected);
+    REQUIRE_FALSE(client.is_connected());
 
     server.stop_async();
     server.future_get_once();

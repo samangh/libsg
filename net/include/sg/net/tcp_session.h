@@ -199,6 +199,9 @@ class SG_NET_EXPORT tcp_session : public std::enable_shared_from_this<tcp_sessio
 
     [[nodiscard]] bool running_in_io_thread() const;
   private:
+    // tcp_client::connect_async() connects m_socket on m_strand before calling start()
+    friend class tcp_client;
+
     boost::asio::ip::tcp::socket m_socket;
 
     /* Carries the bytes over m_socket. Never null. Declared after it so it is destroyed first. */
