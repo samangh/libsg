@@ -1,8 +1,7 @@
-#include "sg/net/tcp_transport_tls.h"
+#include "tcp_transport_tls.h"
 
 #include "sg/debug.h"
 #include "sg/net/net.h"
-#include "sg/net/tcp_transport.h"
 #include "sg/net/tls.h"
 #include "transport_timeout.h"
 
@@ -94,7 +93,7 @@ boost::asio::awaitable<void> tls_transport::shutdown() noexcept {
 }
 
 transport_factory tls_transport_factory(tls_config config) {
-    return [config = std::move(config)](boost::asio::ip::tcp::socket& socket) {
+    return [config = std::move(config)](asio_tcp_socket& socket) {
         return std::unique_ptr<tcp_transport>(std::make_unique<tls_transport>(socket, config));
     };
 }

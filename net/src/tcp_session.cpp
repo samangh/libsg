@@ -1,5 +1,6 @@
 #include "sg/net/tcp_session.h"
 #include "sg/net/tcp_native.h"
+#include "tcp_transport_plain.h"
 #include "sg/debug.h"
 
 #include <boost/asio/detached.hpp>

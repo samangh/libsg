@@ -100,9 +100,6 @@ if(LIBSG_NET)
     tcp_client_sync.h
     tcp_server.h
     tcp_session.h
-    tcp_transport.h
-    tcp_transport_plain.h
-    tcp_transport_tls.h
     tls.h)
 
   file(GLOB SG_NET_PUBLIC_HEADERS CONFIGURE_DEPENDS

@@ -6,6 +6,7 @@
 #include "sg/callback.h"
 #include "tcp_native.h"
 #include "tcp_transport.h"
+#include "asio.h"
 
 #include <boost/asio/any_io_executor.hpp>
 #include <boost/asio/awaitable.hpp>
@@ -113,7 +114,7 @@ class SG_NET_EXPORT tcp_session : public std::enable_shared_from_this<tcp_sessio
     enum class state_t {running, handshaking, stop_requested, stopping, stopped };
 
     /** @param factory builds the transport that carries the session's bytes, given the session's
-     *         own socket; see sg/net/transport.h. Empty gives plain TCP; TLS is
+     *         own socket; see sg/net/tcp_transport.h. Empty gives plain TCP; TLS is
      *         tls_transport_factory(). The transport is built here and lives for the session. */
     static std::shared_ptr<tcp_session> create(boost::asio::io_context& context,
                                                boost::asio::ip::tcp::socket socket,
@@ -199,7 +200,7 @@ class SG_NET_EXPORT tcp_session : public std::enable_shared_from_this<tcp_sessio
 
     [[nodiscard]] bool running_in_io_thread() const;
   private:
-    boost::asio::ip::tcp::socket m_socket;
+    asio_tcp_socket m_socket;
 
     /* Carries the bytes over m_socket. Never null. Declared after it so it is destroyed first. */
     std::unique_ptr<tcp_transport> m_transport;

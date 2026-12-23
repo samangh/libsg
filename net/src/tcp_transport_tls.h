@@ -1,8 +1,10 @@
 #pragma once
 #ifdef LIBSG_NET_TLS
 
-#include "tcp_transport.h"
-#include "tls.h"
+#include "sg/net/asio.h"
+#include "sg/net/tls.h"
+
+#include <boost/asio/ssl/stream.hpp>
 
 namespace sg::net {
 
@@ -17,7 +19,7 @@ namespace sg::net {
  * @throws boost::system::system_error from the constructor if OpenSSL rejects the per-connection
  *         setup (SNI, hostname verification)
  */
-class SG_NET_EXPORT tls_transport final : public tcp_transport {
+class tls_transport final : public tcp_transport {
   public:
     /** @p socket is the connection this wraps; it must outlive the transport, which the session
      *  guarantees by owning both and destroying the transport first. */
@@ -35,9 +37,6 @@ class SG_NET_EXPORT tls_transport final : public tcp_transport {
     tls_config m_config;
     boost::asio::ssl::stream<boost::asio::ip::tcp::socket&> m_stream;
 };
-
-/** A @ref transport_factory that gives each connection a tls_transport with @p config. */
-SG_NET_EXPORT transport_factory tls_transport_factory(tls_config config);
 
 } // namespace sg::net
 

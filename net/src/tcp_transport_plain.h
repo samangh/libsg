@@ -1,11 +1,11 @@
 #pragma once
 
-#include "tcp_transport.h"
+#include "sg/net/asio.h"
 
 namespace sg::net {
 
 /** Plain TCP: the socket is the stream, with nothing to negotiate either way and no state. */
-class SG_NET_EXPORT tcp_transport_plain final : public tcp_transport {
+class tcp_transport_plain final : public tcp_transport {
   public:
     explicit tcp_transport_plain(boost::asio::ip::tcp::socket& socket) : m_socket(socket) {}
 
@@ -20,5 +20,9 @@ class SG_NET_EXPORT tcp_transport_plain final : public tcp_transport {
   private:
     boost::asio::ip::tcp::socket& m_socket;
 };
+
+/** Applies @p factory to @p socket, or gives plain TCP over it if the factory is empty. */
+std::unique_ptr<tcp_transport> make_transport(const transport_factory& factory,
+                                              asio_tcp_socket& socket);
 
 } // namespace sg::net

@@ -4,6 +4,8 @@
 
 #include <sg/export/net.h>
 
+#include "tcp_transport.h"
+
 #include <boost/asio/ssl/context.hpp>
 #include <boost/asio/ssl/stream.hpp>
 
@@ -51,6 +53,12 @@ SG_NET_EXPORT tls_config tls_server_config(const std::string& cert_chain_file,
  * Pass the name you expect to find on the certificate, which is not always the address you dialled.
  */
 SG_NET_EXPORT tls_config tls_client_config(std::string hostname);
+
+/** A @ref transport_factory that gives each connection TLS with @p config.
+ *
+ * Every byte handed to @c tcp_session::write() is then encrypted on the wire, and everything
+ * reported through @c OnDataAvailable has been decrypted. */
+SG_NET_EXPORT transport_factory tls_transport_factory(tls_config config);
 
 } // namespace sg::net
 
