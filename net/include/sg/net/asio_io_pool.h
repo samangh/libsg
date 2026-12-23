@@ -2,14 +2,15 @@
 #include <sg/export/net.h>
 
 #include "sg/callback.h"
-#include "sg/jthread.h"
 
-#include <boost/asio/io_context.hpp>
-
-#include <vector>
-#include <optional>
+#include <cstddef>
+#include <memory>
 
 namespace sg::net {
+
+namespace detail {
+class asio_io_pool_impl;
+}
 
 /**
  * @brief A restartable thread pool driving a single Boost.Asio @c io_context.
@@ -18,6 +19,9 @@ namespace sg::net {
  * threads, each of which calls @c io_context::run(). It can be started, stopped
  * and restarted any number of times during its lifetime, and an optional
  * user-supplied callback fires once per stop cycle.
+ *
+ * The @c io_context itself is only reachable through @c asio_context() in
+ * sg/net/asio.h, so that this header does not need Boost.
  *
  * @par Lifecycle
  * Instances pass through three states (see @ref state_t):
@@ -35,7 +39,8 @@ namespace sg::net {
  * @par Ownership
  * Instances must be heap-allocated through @ref create(); as this class is
  * intended to be shared across multiple user classes (e.g. tcp_client /
- * tcp_server).
+ * tcp_server). Destroying the pool stops it (if running) and waits for it to
+ * finish, as @ref stop_async() followed by @ref wait_for_stop() would.
  *
  * @par Stopped callback re-entrancy
  * The @c stopped_cb_t callback runs on a dedicated thread distinct from the
@@ -48,8 +53,6 @@ namespace sg::net {
  * @see boost::asio::io_context
  */
 class SG_NET_EXPORT asio_io_pool {
-    struct Private{ explicit Private() = default; };
-
   public:
     /**
      * @brief Lifecycle state of the pool.
@@ -70,26 +73,10 @@ class SG_NET_EXPORT asio_io_pool {
      */
     CREATE_CALLBACK(stopped_cb_t, void(asio_io_pool&))
 
-    /**
-     * @brief Tag-protected constructor. Use @ref create() instead.
-     *
-     * @param noWorkers          Number of worker threads. Must be > 0.
-     * @param enableGuard        If @c true, the pool installs an
-     *                           @c executor_work_guard that keeps the
-     *                           @c io_context alive even when no work is
-     *                           pending; only @ref stop_async() will then end
-     *                           the run cycle.
-     * @param onStoppedCallBack  Optional callback invoked once per stop cycle.
-     *                           Maybe @c nullptr.
-     */
-    asio_io_pool(Private, size_t noWorkers, bool enableGuard, stopped_cb_t onStoppedCallBack);
+    asio_io_pool(const asio_io_pool&) = delete;
+    asio_io_pool& operator=(const asio_io_pool&) = delete;
 
-    /**
-     * @brief Stops the pool (if running) and waits for it to finish.
-     *
-     * Equivalent to calling @ref stop_async() followed by @ref wait_for_stop().
-     */
-    ~asio_io_pool();
+    virtual ~asio_io_pool() = default;
 
     /**
      * @brief Starts the worker threads and begins running the @c io_context.
@@ -124,7 +111,7 @@ class SG_NET_EXPORT asio_io_pool {
      *          we would assume the ASIO context is running whereas in reality it's just
      *          about to stop.
      */
-    bool run();
+    virtual bool run() = 0;
 
     /**
      * @brief Stops the current run cycle and starts a new one.
@@ -133,7 +120,7 @@ class SG_NET_EXPORT asio_io_pool {
      *
      * @throws std::logic_error if called from within the stopped-callback.
      */
-    void restart();
+    virtual void restart() = 0;
 
     /**
      * @brief Requests the pool to stop and returns immediately.
@@ -146,7 +133,7 @@ class SG_NET_EXPORT asio_io_pool {
      * case it has no effect. Safe to call from a handler running on the pool
      * itself, and from the stopped-callback (where it is a no-op).
      */
-    void stop_async();
+    virtual void stop_async() = 0;
 
     /**
      * @brief Blocks until the pool reaches the @c stopped state.
@@ -157,7 +144,7 @@ class SG_NET_EXPORT asio_io_pool {
      * @warning Without a prior @ref stop_async(), this can wait forever if the
      *          pool has a work guard (see @ref has_guard()).
      */
-    void wait_for_stop() const;
+    virtual void wait_for_stop() const = 0;
 
     /**
      * @brief Returns whether the pool was constructed with a work guard.
@@ -165,17 +152,17 @@ class SG_NET_EXPORT asio_io_pool {
      * The flag is fixed at construction time; it does not reflect whether a
      * guard is currently installed (the guard is dropped while stopping).
      */
-    [[nodiscard]] bool has_guard() const;
+    [[nodiscard]] virtual bool has_guard() const = 0;
 
     /**
      * @brief Returns @c true if the pool is in the @c running state.
      */
-    [[nodiscard]] bool is_running() const;
+    [[nodiscard]] virtual bool is_running() const = 0;
 
     /**
      * @brief Returns the number of worker threads (fixed at construction).
      */
-    [[nodiscard]] size_t worker_count() const;
+    [[nodiscard]] virtual size_t worker_count() const = 0;
 
     /**
      * @brief Returns the current lifecycle state.
@@ -183,74 +170,31 @@ class SG_NET_EXPORT asio_io_pool {
      * The value is a snapshot; the state may change before the caller acts on
      * it.
      */
-    [[nodiscard]] state_t state() const;
-
-    /**
-     * @brief Direct access to the underlying @c io_context.
-     *
-     * Use this to post handlers, create timers, sockets, etc. The context is
-     * valid for the lifetime of the pool, across run cycles.
-     *
-     * @warning Do not call @c restart() on the context directly — the pool
-     *          derives its lifecycle from the context's stopped flag, and an
-     *          external @c restart() would make a finished cycle appear
-     *          @c running. Prefer @ref stop_async() over calling @c stop()
-     *          directly.
-     */
-    [[nodiscard]] boost::asio::io_context& context();
-
-    /// @copydoc context()
-    [[nodiscard]] const boost::asio::io_context& context() const;
+    [[nodiscard]] virtual state_t state() const = 0;
 
     /** Returns @c true if the calling thread is owned by the pool. */
-    [[nodiscard]] bool running_in_pool_thread() const;
+    [[nodiscard]] virtual bool running_in_pool_thread() const = 0;
 
     /**
      * @brief Constructs a new pool wrapped in a @c shared_ptr.
      *
      * @param noWorkers          Number of worker threads. If zero, defaults to
      *                           @c std::thread::hardware_concurrency().
-     * @param enableGuard        See the constructor.
-     * @param onStoppedCallBack  See the constructor.
+     * @param enableGuard        If @c true, the pool installs an
+     *                           @c executor_work_guard that keeps the
+     *                           @c io_context alive even when no work is
+     *                           pending; only @ref stop_async() will then end
+     *                           the run cycle.
+     * @param onStoppedCallBack  Optional callback invoked once per stop cycle.
+     *                           Maybe @c nullptr.
      */
     [[nodiscard]] static std::shared_ptr<asio_io_pool>
     create(size_t noWorkers, bool enableGuard, stopped_cb_t onStoppedCallBack);
 
-private:
-    mutable std::mutex m_mutex;
-    boost::asio::io_context m_context;
-
-    const size_t m_no_workers;
-
-    /// True from the moment @ref run() claims a cycle until @ref m_cb_thread
-    /// has joined the workers and finished the stopped-callback. Whether an
-    /// active cycle is processing or winding down is derived from
-    /// @c m_context.stopped(); the @c io_context is the single source of truth
-    /// for that. Set to @c true only by @ref run(), under @ref m_mutex and
-    /// always before the monitor thread is spawned (so the monitor's completing
-    /// store of @c false cannot be overwritten).
-    std::atomic<bool> m_cycle_active{false};
-
-    const bool m_guard_enabled;
-    std::optional<boost::asio::executor_work_guard<boost::asio::io_context::executor_type>> m_guard;
-
-    const stopped_cb_t m_on_stopped_call_back;
-    /// ID of @ref m_cb_thread while it is executing the user callback. Used by
-    /// @ref run() and @ref wait_for_stop() to detect re-entry from the
-    /// callback and avoid self-deadlock.
-    std::atomic<std::thread::id> m_cb_thread_id{};
-
-    [[nodiscard]] bool in_stopped_callback() const;
-
-    /// Worker threads driving @ref m_context. Joined by @ref m_cb_thread, not
-    /// by the pool itself.
-    std::vector<std::jthread> m_workers;
-
-    /// Monitor thread: joins the workers (which blocks until the cycle ends),
-    /// runs the user callback, then publishes completion via
-    /// @ref m_cycle_active. Must be the last member so that its @c ~jthread
-    /// joins before any other member it touches is destroyed.
-    std::jthread m_cb_thread;
+  private:
+    /* Only the one implementation, so that asio_context() can rely on it */
+    friend class detail::asio_io_pool_impl;
+    asio_io_pool() = default;
 };
 
 }

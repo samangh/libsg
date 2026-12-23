@@ -1,6 +1,6 @@
 #include <catch2/catch_test_macros.hpp>
 
-#include "sg/net/asio_io_pool.h"
+#include "sg/net/asio.h"
 
 #include <boost/asio/post.hpp>
 #include <thread>
@@ -78,9 +78,9 @@ TEST_CASE("asio_io_pool: check stop_async() can be called from a context thread"
     auto context = asio_io_pool::create(2, false, onStop);
 
     boost::asio::executor_work_guard<boost::asio::io_context::executor_type> guard =
-        boost::asio::make_work_guard(context->context());
+        boost::asio::make_work_guard(asio_context(*context));
     context->run();
-    boost::asio::post(context->context(), [&context]() { context->stop_async(); });
+    boost::asio::post(asio_context(*context), [&context]() { context->stop_async(); });
 
     called.wait(false);
 }
@@ -94,11 +94,11 @@ TEST_CASE("asio_io_pool: check pool is stopped after guard reset", "[sg::net::as
     };
     auto context = asio_io_pool::create(2, false, onStop);
     boost::asio::executor_work_guard<boost::asio::io_context::executor_type> guard =
-    boost::asio::make_work_guard(context->context());
+    boost::asio::make_work_guard(asio_context(*context));
 
     context->run();
 
-    boost::asio::post(context->context(), [&guard]() { guard.reset(); });
+    boost::asio::post(asio_context(*context), [&guard]() { guard.reset(); });
 
     called.wait(false);
 }
@@ -154,7 +154,7 @@ TEST_CASE("asio_io_pool: restart under load", "[sg::net::asio_io_pool]") {
     std::atomic<bool> keep_posting{true};
     auto poster = std::jthread([&]() {
         while (keep_posting.load()) {
-            boost::asio::post(pool->context(), [&work_count]() {
+            boost::asio::post(asio_context(*pool), [&work_count]() {
                 ++work_count;
                 work_count.notify_all();
             });
@@ -226,7 +226,7 @@ TEST_CASE("asio_io_pool: wait_for_stop without stop_async on guardless pool", "[
 
     auto pool = asio_io_pool::create(2, false, nullptr);
 
-    boost::asio::post(pool->context(), [&handler_ran]() {
+    boost::asio::post(asio_context(*pool), [&handler_ran]() {
         handler_ran.store(true);
     });
 

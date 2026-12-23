@@ -95,7 +95,6 @@ setup_executable(
 if(LIBSG_NET)
   # Headers that still leak, and are not checked yet
   set(SG_NET_LEAKY_HEADERS
-    asio_io_pool.h
     error.h
     tcp_client.h
     tcp_client_sync.h

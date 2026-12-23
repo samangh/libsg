@@ -1,5 +1,6 @@
 #include "sg/net/tcp_server.h"
 #include "sg/net/tcp_native.h"
+#include "sg/net/asio.h"
 
 #include "sg/debug.h"
 
@@ -394,7 +395,7 @@ tcp_server::listener(std::shared_ptr<boost::asio::ip::tcp::acceptor> acceptor,
              * per-connection failure can be told apart from one that is fatal to the acceptor. */
             boost::system::error_code ec;
             auto socket = co_await acceptor->async_accept(
-                m_context->context(), boost::asio::redirect_error(boost::asio::use_awaitable, ec));
+                asio_context(*m_context), boost::asio::redirect_error(boost::asio::use_awaitable, ec));
 
             if (ec) {
                 if (!is_transient_accept_error(ec)) {
@@ -486,7 +487,7 @@ tcp_server::listener(std::shared_ptr<boost::asio::ip::tcp::acceptor> acceptor,
                     };
 
                 auto sess = tcp_session::create(
-                    m_context->context(),
+                    asio_context(*m_context),
                     std::move(socket),
                     m_options.make_transport,
                     tcp_session::Callbacks {
@@ -536,7 +537,7 @@ void tcp_server::bind_acceptors() {
          * with more than one io worker thread, an in-flight async_accept and the close() posted by
          * stop_async() could run on different workers at the same time. Routing every operation on
          * this acceptor through one strand serialises them without a mutex. */
-        auto strand = boost::asio::make_strand(m_context->context());
+        auto strand = boost::asio::make_strand(asio_context(*m_context));
 
         auto a = std::make_shared<boost::asio::ip::tcp::acceptor>(strand);
         a->open(ep.protocol());

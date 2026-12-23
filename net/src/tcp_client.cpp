@@ -1,4 +1,5 @@
 #include "sg/net/tcp_client.h"
+#include "sg/net/asio.h"
 
 #include "sg/debug.h"
 
@@ -74,14 +75,14 @@ void tcp_client::connect(const end_point& endpoint, tcp_session::Callbacks callb
         m_context->wait_for_stop();
     }
 
-    boost::asio::ip::tcp::socket socket(m_context->context());
-    boost::asio::ip::tcp::resolver resolver(m_context->context());
+    boost::asio::ip::tcp::socket socket(asio_context(*m_context));
+    boost::asio::ip::tcp::resolver resolver(asio_context(*m_context));
     const auto endpoints = resolver.resolve(endpoint.ip, std::to_string(endpoint.port));
 
     /* Keeps a fresh guardless cycle alive until the co_spawn below is queued; without it, the
      * worker would find no work and exit at once. Released as we go out of scope, by which time
      * the session holds a guard of its own. */
-    auto work = boost::asio::make_work_guard(m_context->context());
+    auto work = boost::asio::make_work_guard(asio_context(*m_context));
     m_context->run();
 
     /* the coroutine must only do the connect itself: tcp_session::start() has a failure path
@@ -89,7 +90,7 @@ void tcp_client::connect(const end_point& endpoint, tcp_session::Callbacks callb
      * calling it on the pool's (single) worker thread would deadlock. It is run on this thread
      * instead, after fut.get() has freed the worker. */
     auto fut = boost::asio::co_spawn(
-        m_context->context(),
+        asio_context(*m_context),
         [&]() -> boost::asio::awaitable<void> {
             /* cancel_after cancels the connect once the timeout elapses; as_tuple delivers
              * the error code as a value */
@@ -114,7 +115,7 @@ void tcp_client::connect(const end_point& endpoint, tcp_session::Callbacks callb
 
     fut.get();
 
-    m_session = tcp_session::create(m_context->context(), std::move(socket),
+    m_session = tcp_session::create(asio_context(*m_context), std::move(socket),
                                     std::move(make_transport_cb),
                                     std::move(callbacks),
                                     options);

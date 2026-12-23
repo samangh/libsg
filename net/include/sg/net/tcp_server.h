@@ -7,6 +7,7 @@
 
 #include "sg/buffer.h"
 #include "sg/callback.h"
+#include "sg/jthread.h"
 
 #include <boost/asio/awaitable.hpp>
 #include <boost/asio/io_context.hpp>
