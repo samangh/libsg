@@ -89,6 +89,40 @@ setup_executable(
 )
 
 ##
+## Header hygiene: each public sg::net header is compiled on its own, and fails the build if it
+## pulls in Boost or OpenSSL. sg/net/asio.h is exempt: it is the opt-in header for Asio interop.
+##
+if(LIBSG_NET)
+  # Headers that still leak, and are not checked yet
+  set(SG_NET_LEAKY_HEADERS
+    asio_io_pool.h
+    error.h
+    tcp_client.h
+    tcp_client_sync.h
+    tcp_server.h
+    tcp_session.h
+    tcp_transport.h
+    tcp_transport_plain.h
+    tcp_transport_tls.h
+    tls.h)
+
+  file(GLOB SG_NET_PUBLIC_HEADERS CONFIGURE_DEPENDS
+    RELATIVE ${PROJECT_SOURCE_DIR}/net/include/sg/net
+    ${PROJECT_SOURCE_DIR}/net/include/sg/net/*.h)
+  list(REMOVE_ITEM SG_NET_PUBLIC_HEADERS asio.h ${SG_NET_LEAKY_HEADERS})
+
+  set(SG_NET_HYGIENE_SOURCES)
+  foreach(HEADER IN LISTS SG_NET_PUBLIC_HEADERS)
+    set(SOURCE ${CMAKE_CURRENT_BINARY_DIR}/header_hygiene/${HEADER}.cpp)
+    configure_file(header_hygiene.cpp.in ${SOURCE} @ONLY)
+    list(APPEND SG_NET_HYGIENE_SOURCES ${SOURCE})
+  endforeach()
+
+  add_library(sg_net_header_hygiene OBJECT ${SG_NET_HYGIENE_SOURCES})
+  target_link_libraries(sg_net_header_hygiene PRIVATE sg::net)
+endif()
+
+##
 ## Enable testing
 ##
 
