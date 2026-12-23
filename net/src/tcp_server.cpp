@@ -622,7 +622,7 @@ tcp_server::impl::listener(std::shared_ptr<boost::asio::ip::tcp::acceptor> accep
         /* A backstop only: the loop above turns accept and timer failures into error codes, so
          * nothing is expected to reach here. It stays because a detached coroutine that lets an
          * exception escape calls std::terminate(). */
-        record_error(std::current_exception());
+        record_error(detail::translate_current_exception());
         stop_async();
     }
 

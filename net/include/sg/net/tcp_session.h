@@ -97,8 +97,10 @@ class SG_NET_EXPORT tcp_session : public std::enable_shared_from_this<tcp_sessio
          *    Handed the reason the session ended, or nullptr if it ended cleanly. A network error
          *    is one of sg::exceptions::net: e.g. connection_closed if the peer finished sending
          *    (and onPeerFinishedSending is not set), time_out, tls_error, or system_error, whose
-         *    code() says what the operating system reported. An exception thrown by one of your
-         *    own callbacks is handed on as it is. */
+         *    code() says what the operating system reported. A TLS peer that hangs up without
+         *    signing off (no close_notify) gives tls_error, not connection_closed: TLS cannot tell
+         *    that from an attacker cutting the stream short. An exception thrown by one of your own
+         *    callbacks is handed on as it is. */
         OnConnected onConnected{};
         OnNegotiated onNegotiated{};
         OnDisconnected onDisconnected{};

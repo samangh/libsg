@@ -41,7 +41,7 @@ tcp_client::~tcp_client() {
     }
 }
 void tcp_client::connect(const end_point& endpoint, tcp_session::Callbacks callbacks,
-                         tcp_session::options_t options, transport_factory make_transport_cb) {
+                         tcp_session::options_t options, transport_factory make_transport_cb) try {
     /* The user might call connect() from the OnDisconnected callback, but that's a bad idea as it
      * can cause a deadlock */
     if (m_context && m_context->running_in_pool_thread())
@@ -78,10 +78,7 @@ void tcp_client::connect(const end_point& endpoint, tcp_session::Callbacks callb
 
     boost::asio::ip::tcp::socket socket(asio_context(*m_context));
     boost::asio::ip::tcp::resolver resolver(asio_context(*m_context));
-    boost::system::error_code resolve_ec;
-    const auto endpoints = resolver.resolve(endpoint.ip, std::to_string(endpoint.port), resolve_ec);
-    if (resolve_ec)
-        detail::throw_net_error(resolve_ec);
+    const auto endpoints = resolver.resolve(endpoint.ip, std::to_string(endpoint.port));
 
     /* Keeps a fresh guardless cycle alive until the co_spawn below is queued; without it, the
      * worker would find no work and exit at once. Released as we go out of scope, by which time
@@ -112,7 +109,7 @@ void tcp_client::connect(const end_point& endpoint, tcp_session::Callbacks callb
                 if (ec == boost::asio::error::timed_out ||
                     ec == boost::asio::error::operation_aborted)
                     SG_THROW(exceptions::net::time_out);
-                detail::throw_net_error(ec);
+                SG_THROW(boost::system::system_error, ec);
             }
         },
         boost::asio::use_future);
@@ -154,7 +151,10 @@ void tcp_client::connect(const end_point& endpoint, tcp_session::Callbacks callb
         m_session.reset();
         throw;
     }
-};
+} catch (...) {
+    /* Whatever failed, the caller gets an sg::exceptions::net error rather than a Boost one */
+    std::rethrow_exception(detail::translate_current_exception());
+}
 
 void tcp_client::connect(const end_point& endpoint,
                          tcp_session::Callbacks::OnDataAvailable onReadCb,

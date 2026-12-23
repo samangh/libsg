@@ -121,7 +121,8 @@ class tcp_session_impl final : public tcp_session {
     /* Records why the session is stopping, if it was still up, or why its drain failed. First
      * writer wins: the original cause must not be masked by the errors its own teardown provokes.
      * Call from a catch block. */
-    void record_error();
+    void record_error() { record_error(translate_current_exception()); }
+    void record_error(std::exception_ptr ex);
 
     /* Runs a member coroutine on the session strand, holding the session alive for its duration. */
     void spawn(boost::asio::awaitable<void> (tcp_session_impl::*coro)());
@@ -252,8 +253,8 @@ void tcp_session_impl::start() {
         spawn(isNegotiatedType ? &tcp_session_impl::negotiate_and_read : &tcp_session_impl::reader);
     } catch (...) {
         /* if clean closing, do not throw error */
-        record_error();
         const auto ex = translate_current_exception();
+        record_error(ex);
 
         stop_async();
 
@@ -471,20 +472,20 @@ end_point tcp_session_impl::remote_endpoint() const {
     return m_remote_endpoint;
 }
 
-void tcp_session_impl::record_error() {
+void tcp_session_impl::record_error(std::exception_ptr ex) {
     const auto state = m_state.load(std::memory_order::acquire);
 
     if (is_alive(state)) {
         std::lock_guard lock(m_exception_mutex);
         if (!m_exception)
-            m_exception = translate_current_exception();
+            m_exception = std::move(ex);
     }
     /* A graceful stop is draining the write queue, and something failed. Not reported yet:
      * close_impl() reports it only if data was in fact left unsent. */
     else if (state == state_t::stop_requested) {
         std::lock_guard lock(m_exception_mutex);
         if (!m_drain_exception)
-            m_drain_exception = translate_current_exception();
+            m_drain_exception = std::move(ex);
     }
 }
 

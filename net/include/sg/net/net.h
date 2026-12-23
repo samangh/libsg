@@ -56,7 +56,7 @@ class VISIBLE system_error : public any {
     std::error_code m_code;
 };
 
-} // namespace sg::exceptions
+} // namespace sg::exceptions::net
 
 namespace sg::net {
 

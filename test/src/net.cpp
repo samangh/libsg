@@ -228,23 +228,23 @@ class misc_category_copy : public boost::system::error_category {
     std::string message(int) const override { return "copy"; }
 };
 
-TEST_CASE("sg::net same_error() matches the same error", "[sg::net]") {
+TEST_CASE("sg::net is_same_error() matches the same error", "[sg::net]") {
     const boost::system::error_code eof = boost::asio::error::eof;
     REQUIRE(sg::net::is_same_error(eof, boost::asio::error::eof));
     REQUIRE(sg::net::is_same_error(boost::system::error_code{}, boost::system::error_code{}));
 }
 
-TEST_CASE("sg::net same_error() matches an error from another copy of its category",
+TEST_CASE("sg::net is_same_error() matches an error from another copy of its category",
           "[sg::net]") {
     static const misc_category_copy copy;
     const boost::system::error_code eof(boost::asio::error::eof, copy);
 
-    REQUIRE_FALSE(eof == boost::asio::error::eof); // the bug same_error() is there for
+    REQUIRE_FALSE(eof == boost::asio::error::eof); // the bug is_same_error() is there for
     REQUIRE(sg::net::is_same_error(eof, boost::asio::error::eof));
     REQUIRE(sg::net::is_same_error(boost::asio::error::eof, eof));
 }
 
-TEST_CASE("sg::net same_error() tells different errors apart", "[sg::net]") {
+TEST_CASE("sg::net is_same_error() tells different errors apart", "[sg::net]") {
     const boost::system::error_code eof = boost::asio::error::eof;
 
     // same category, different value

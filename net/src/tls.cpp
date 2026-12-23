@@ -51,10 +51,7 @@ struct tls_context::impl {
     explicit impl(tls_role role)
     : context(role == tls_role::server ? boost::asio::ssl::context::tls_server
                                        : boost::asio::ssl::context::tls_client) {
-        boost::system::error_code ec;
-        context.set_options(baseline_options(), ec);
-        if (ec)
-            detail::throw_net_error(ec);
+        context.set_options(baseline_options());
     }
 
     boost::asio::ssl::context context;
@@ -64,7 +61,10 @@ struct tls_context_access {
     static boost::asio::ssl::context& get(tls_context& context) { return context.m_impl->context; }
 };
 
-tls_context::tls_context(tls_role role) : m_impl(role) {}
+tls_context::tls_context(tls_role role) try : m_impl(role) {
+} catch (...) {
+    std::rethrow_exception(detail::translate_current_exception());
+}
 tls_context::~tls_context() = default;
 
 void tls_context::use_certificate_chain_file(const std::string& path) {
