@@ -2,6 +2,7 @@
 #include "asio_io_pool.h"
 #include "net.h"
 #include "tcp_session.h"
+#include "tcp_transport.h"
 
 #include <sg/export/net.h>
 

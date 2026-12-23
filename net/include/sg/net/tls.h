@@ -75,8 +75,9 @@ struct tls_config {
 
 /** @brief Config for the listening end, from a PEM certificate chain and its private key.
  *
- * Client certificates are neither requested nor checked. For mutual TLS, set a verify mode and a
- * trust store on @c tls_config::context afterwards (see @ref tls_context).
+ * Client certificates are neither requested nor checked. For mutual TLS, add the trust store with
+ * @c tls_context::load_verify_file() and set a verify mode through @c tls_context::native_handle()
+ * or @c asio_ssl_context().
  */
 SG_NET_EXPORT tls_config tls_server_config(const std::string& cert_chain_file,
                                            const std::string& private_key_file);

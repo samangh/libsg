@@ -163,7 +163,7 @@ struct tcp_server::impl {
     /* lock for setting/reading m_stopping_thread */
     std::mutex m_mutex_stop_thread;
     std::atomic<bool> m_stop_in_operation = true;
-    std::jthread m_stopping_thread; // declared last so it's joined first
+    std::jthread m_stopping_thread; // joined by ~tcp_server(), before the impl goes
 
     boost::asio::awaitable<void> listener(std::shared_ptr<boost::asio::ip::tcp::acceptor> acceptor,
                                           std::shared_ptr<boost::asio::steady_timer> retry_timer);

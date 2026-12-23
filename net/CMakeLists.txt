@@ -36,9 +36,11 @@ setup_library(
   LINK_INTERFACE
   LINK_PUBLIC
     sg::common
+    # Public for the opt-in sg/net/asio.h, the one public header that includes Boost.Asio (and,
+    # with TLS, its OpenSSL-backed ssl::context)
     Boost::boost
-    $<$<BOOL:${LIBSG_TLS}>:OpenSSL::SSL OpenSSL::Crypto> # Public because sg/net/tls.h exposes boost::asio::ssl::context
-    $<$<OR:$<BOOL:${MSYS2}>,$<BOOL:${WIN32}>>:Mswsock Ws2_32> # Needed for Boost ASIO, must be public becaue we use ASIO in public headers
+    $<$<BOOL:${LIBSG_TLS}>:OpenSSL::SSL OpenSSL::Crypto>
+    $<$<OR:$<BOOL:${MSYS2}>,$<BOOL:${WIN32}>>:Mswsock Ws2_32>
   LINK_PRIVATE
     $<$<BOOL:${WIN32}>:iphlpapi> # for GetAdaptersAddresses() in src/interfaces_win32.cpp
   COMPILE_OPTIONS_INTERFACE
