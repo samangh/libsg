@@ -95,13 +95,11 @@ class SG_NET_EXPORT tcp_session : public std::enable_shared_from_this<tcp_sessio
          *
          *  - onDisconnected
          *
-         *    To check which error ended the session, use sg::net::same_error() (sg/net/error.h)
-         *    rather than `==`. Boost's `==` treats two error codes as equal only if their
-         *    categories are the same object, and Asio's categories (e.g. the one
-         *    boost::asio::error::eof belongs to) are statics in its headers. On Windows a DLL and
-         *    the program that loads it each get their own copy of those, so when libsg is built
-         *    as a DLL, the code it hands you and the one you compare it with belong to different
-         *    copies, and `==` returns false even for the same error. */
+         *    Handed the reason the session ended, or nullptr if it ended cleanly. A network error
+         *    is one of sg::exceptions::net: e.g. connection_closed if the peer finished sending
+         *    (and onPeerFinishedSending is not set), time_out, tls_error, or system_error, whose
+         *    code() says what the operating system reported. An exception thrown by one of your
+         *    own callbacks is handed on as it is. */
         OnConnected onConnected{};
         OnNegotiated onNegotiated{};
         OnDisconnected onDisconnected{};

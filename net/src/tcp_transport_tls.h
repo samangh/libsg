@@ -16,8 +16,8 @@ namespace sg::net {
  * One instance per connection: it holds that connection's TLS state.
  *
  * @throws std::invalid_argument from the constructor if @p config has no @c tls_context
- * @throws boost::system::system_error from the constructor if OpenSSL rejects the per-connection
- *         setup (SNI, hostname verification)
+ * @throws sg::exceptions::net::tls_error from the constructor if OpenSSL rejects the
+ *         per-connection setup (SNI, hostname verification)
  */
 class tls_transport final : public tcp_transport {
   public:

@@ -14,6 +14,7 @@ setup_library(
 
   SOURCES_PRIVATE
     src/net.cpp
+    src/error_translation.cpp
     $<$<BOOL:${LIBSG_TLS}>:
       src/tls.cpp
       src/tcp_transport_tls.cpp>

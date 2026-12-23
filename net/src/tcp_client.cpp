@@ -2,6 +2,7 @@
 #include "sg/net/asio.h"
 
 #include "sg/debug.h"
+#include "error_translation.h"
 
 #include <boost/asio.hpp>
 
@@ -77,7 +78,10 @@ void tcp_client::connect(const end_point& endpoint, tcp_session::Callbacks callb
 
     boost::asio::ip::tcp::socket socket(asio_context(*m_context));
     boost::asio::ip::tcp::resolver resolver(asio_context(*m_context));
-    const auto endpoints = resolver.resolve(endpoint.ip, std::to_string(endpoint.port));
+    boost::system::error_code resolve_ec;
+    const auto endpoints = resolver.resolve(endpoint.ip, std::to_string(endpoint.port), resolve_ec);
+    if (resolve_ec)
+        detail::throw_net_error(resolve_ec);
 
     /* Keeps a fresh guardless cycle alive until the co_spawn below is queued; without it, the
      * worker would find no work and exit at once. Released as we go out of scope, by which time
@@ -108,7 +112,7 @@ void tcp_client::connect(const end_point& endpoint, tcp_session::Callbacks callb
                 if (ec == boost::asio::error::timed_out ||
                     ec == boost::asio::error::operation_aborted)
                     SG_THROW(exceptions::net::time_out);
-                SG_THROW(boost::system::system_error, ec);
+                detail::throw_net_error(ec);
             }
         },
         boost::asio::use_future);

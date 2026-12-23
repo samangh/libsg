@@ -8,6 +8,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <string>
+#include <system_error>
 #include <vector>
 
 /* On Linux, SO_REUSEADDR is used so that a socket in TIME-WAIT state can be rebound after a
@@ -38,7 +39,22 @@ SG_CREATE_EXCEPTION(host_not_found, "host not found");
 SG_CREATE_EXCEPTION(network_unreachable, "network unreachable");
 SG_CREATE_EXCEPTION(session_not_found, "no such session");
 SG_CREATE_EXCEPTION(buffer_full, "buffer is full");
+SG_CREATE_EXCEPTION(connection_closed, "the peer closed the connection");
+SG_CREATE_EXCEPTION(tls_error, "TLS error");
 SG_CREATE_EXCEPTION(other, "other error");
+
+/** @brief An error reported by the operating system, with no more specific exception above.
+ *
+ * @c code() says which, e.g. @code e.code() == std::errc::connection_refused @endcode */
+class VISIBLE system_error : public any {
+  public:
+    explicit system_error(std::error_code code) : any(code.message()), m_code(code) {}
+
+    [[nodiscard]] const std::error_code& code() const noexcept { return m_code; }
+
+  private:
+    std::error_code m_code;
+};
 
 } // namespace sg::exceptions
 

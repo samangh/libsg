@@ -95,9 +95,9 @@ class SG_NET_EXPORT asio_io_pool {
      *         already running (and its @c io_context still processing).
      *
      * @throws std::logic_error if called from within the stopped-callback.
-     * @throws std::bad_alloc, or any exception thrown by Boost.Asio during
-     *         pool/context setup; in this case the pool is left in the
-     *         @c stopped state.
+     * @throws std::bad_alloc, or std::system_error if a worker thread cannot
+     *         be started; in this case the pool is left in the @c stopped
+     *         state.
      *
      * @note Even when @c true is returned, a guardless pool whose
      *       @c io_context has no work may immediately transition out of

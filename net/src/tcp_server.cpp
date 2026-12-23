@@ -4,6 +4,7 @@
 
 #include "sg/debug.h"
 #include "sg/jthread.h"
+#include "error_translation.h"
 
 #include <boost/asio/co_spawn.hpp>
 #include <boost/asio/detached.hpp>
@@ -395,7 +396,7 @@ void tcp_server::impl::start(std::vector<end_point> endpoints, CallBacks callbac
 
         m_running.store(false);
         m_running.notify_all();
-        throw;
+        std::rethrow_exception(detail::translate_current_exception());
     }
 }
 
@@ -511,7 +512,7 @@ tcp_server::impl::listener(std::shared_ptr<boost::asio::ip::tcp::acceptor> accep
                     /* operation_aborted is how a listener is woken from async_accept by the
                      * close() that stop_async() posts; it is the normal way out, not a failure */
                     if (ec != boost::asio::error::operation_aborted)
-                        record_error(std::make_exception_ptr(boost::system::system_error(ec)));
+                        record_error(detail::make_net_error(ec));
 
                     stop_async();
                     break;
@@ -524,7 +525,7 @@ tcp_server::impl::listener(std::shared_ptr<boost::asio::ip::tcp::acceptor> accep
                 if (backoff == accept_retry_min || backoff >= accept_retry_max) {
                     if (m_callbacks.OnAcceptError)
                         run_callback("OnAcceptError()", m_callbacks.OnAcceptError, m_owner,
-                                     std::make_exception_ptr(boost::system::system_error(ec)));
+                                     detail::make_net_error(ec));
                     else
                         sg::debug::write_trace("tcp_server: {}",
                                                boost::system::system_error(ec).what());

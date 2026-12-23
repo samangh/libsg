@@ -1,6 +1,7 @@
 #include "sg/net/tcp_session.h"
 #include "sg/net/asio.h"
 #include "sg/net/tcp_native.h"
+#include "error_translation.h"
 #include "tcp_transport_plain.h"
 #include "sg/debug.h"
 
@@ -252,6 +253,7 @@ void tcp_session_impl::start() {
     } catch (...) {
         /* if clean closing, do not throw error */
         record_error();
+        const auto ex = translate_current_exception();
 
         stop_async();
 
@@ -261,7 +263,7 @@ void tcp_session_impl::start() {
         if (!running_in_io_thread())
             wait_until_stopped();
 
-        throw;
+        std::rethrow_exception(ex);
     }
 }
 
@@ -475,14 +477,14 @@ void tcp_session_impl::record_error() {
     if (is_alive(state)) {
         std::lock_guard lock(m_exception_mutex);
         if (!m_exception)
-            m_exception = std::current_exception();
+            m_exception = translate_current_exception();
     }
     /* A graceful stop is draining the write queue, and something failed. Not reported yet:
      * close_impl() reports it only if data was in fact left unsent. */
     else if (state == state_t::stop_requested) {
         std::lock_guard lock(m_exception_mutex);
         if (!m_drain_exception)
-            m_drain_exception = std::current_exception();
+            m_drain_exception = translate_current_exception();
     }
 }
 

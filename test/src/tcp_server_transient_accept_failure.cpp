@@ -154,8 +154,8 @@ TEST_CASE("tcp_server: a transient accept() failure does not kill the listener",
         accept_errors++;
         try {
             std::rethrow_exception(ex);
-        } catch (const boost::system::system_error& err) {
-            if (err.code() == boost::asio::error::no_descriptors)
+        } catch (const sg::exceptions::net::system_error& err) {
+            if (err.code() == std::errc::too_many_files_open)
                 saw_emfile.store(true);
         } catch (...) {
         }

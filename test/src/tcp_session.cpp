@@ -3,7 +3,6 @@
 #include "helpers.h"
 #include "sg/debug.h"
 #include <sg/net/asio.h>
-#include <sg/net/error.h>
 #include <sg/net/tcp_client.h>
 #include <sg/net/tcp_server.h>
 
@@ -826,11 +825,7 @@ TEST_CASE("tcp_session: without onPeerFinishedSending, the peer finishing ends t
 
     // unchanged behaviour: the end of file is the reason
     REQUIRE(disconnect_ex != nullptr);
-    try {
-        std::rethrow_exception(disconnect_ex);
-    } catch (const boost::system::system_error& e) {
-        REQUIRE(sg::net::is_same_error(e.code(), boost::asio::error::eof));
-    }
+    REQUIRE_THROWS_AS(std::rethrow_exception(disconnect_ex), sg::exceptions::net::connection_closed);
 }
 
 TEST_CASE("tcp_session: a half-closed session notices a peer that has gone when it writes",

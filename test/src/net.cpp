@@ -1,5 +1,5 @@
 #include <catch2/catch_test_macros.hpp>
-#include <sg/net/error.h>
+#include <sg/net/asio.h>
 #include <sg/net/net.h>
 
 #include <boost/asio/error.hpp>
@@ -221,7 +221,7 @@ TEST_CASE("sg::net resolve() accepts an IP literal", "[sg::net]") {
 }
 
 /* A second category object with the name of Asio's misc category: it stands in for the copy a
- * Windows DLL has of it, see sg/net/error.h */
+ * Windows DLL has of it, see sg/net/asio.h */
 class misc_category_copy : public boost::system::error_category {
   public:
     const char* name() const noexcept override { return "asio.misc"; }

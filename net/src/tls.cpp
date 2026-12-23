@@ -2,6 +2,7 @@
 #include "sg/net/asio.h"
 
 #include "sg/debug.h"
+#include "error_translation.h"
 
 #include <boost/asio/ssl/context.hpp>
 
@@ -35,7 +36,10 @@ void load_system_trust_store(boost::asio::ssl::context& context) {
     if (::SSL_CTX_load_verify_store(context.native_handle(), "org.openssl.winstore://") != 1)
         SG_THROW(std::runtime_error, "sg::net: could not load the Windows certificate store");
 #else
-    context.set_default_verify_paths();
+    boost::system::error_code ec;
+    context.set_default_verify_paths(ec);
+    if (ec)
+        sg::net::detail::throw_net_error(ec);
 #endif
 }
 
@@ -47,7 +51,10 @@ struct tls_context::impl {
     explicit impl(tls_role role)
     : context(role == tls_role::server ? boost::asio::ssl::context::tls_server
                                        : boost::asio::ssl::context::tls_client) {
-        context.set_options(baseline_options());
+        boost::system::error_code ec;
+        context.set_options(baseline_options(), ec);
+        if (ec)
+            detail::throw_net_error(ec);
     }
 
     boost::asio::ssl::context context;
@@ -61,15 +68,24 @@ tls_context::tls_context(tls_role role) : m_impl(role) {}
 tls_context::~tls_context() = default;
 
 void tls_context::use_certificate_chain_file(const std::string& path) {
-    m_impl->context.use_certificate_chain_file(path);
+    boost::system::error_code ec;
+    m_impl->context.use_certificate_chain_file(path, ec);
+    if (ec)
+        detail::throw_net_error(ec);
 }
 
 void tls_context::use_private_key_file(const std::string& path) {
-    m_impl->context.use_private_key_file(path, boost::asio::ssl::context::pem);
+    boost::system::error_code ec;
+    m_impl->context.use_private_key_file(path, boost::asio::ssl::context::pem, ec);
+    if (ec)
+        detail::throw_net_error(ec);
 }
 
 void tls_context::load_verify_file(const std::string& path) {
-    m_impl->context.load_verify_file(path);
+    boost::system::error_code ec;
+    m_impl->context.load_verify_file(path, ec);
+    if (ec)
+        detail::throw_net_error(ec);
 }
 
 ssl_ctx_st* tls_context::native_handle() { return m_impl->context.native_handle(); }
@@ -94,7 +110,10 @@ tls_config tls_client_config(std::string hostname) {
 
     /* Without this the handshake would succeed against any certificate at all. The name is checked
      * separately, per connection, by tls_transport. */
-    asio_context.set_verify_mode(boost::asio::ssl::verify_peer);
+    boost::system::error_code ec;
+    asio_context.set_verify_mode(boost::asio::ssl::verify_peer, ec);
+    if (ec)
+        detail::throw_net_error(ec);
 
     return {.context = std::move(context),
             .role = tls_role::client,

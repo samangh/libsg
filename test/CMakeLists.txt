@@ -93,14 +93,10 @@ setup_executable(
 ## pulls in Boost or OpenSSL. sg/net/asio.h is exempt: it is the opt-in header for Asio interop.
 ##
 if(LIBSG_NET)
-  # Headers that still leak, and are not checked yet
-  set(SG_NET_LEAKY_HEADERS
-    error.h)
-
   file(GLOB SG_NET_PUBLIC_HEADERS CONFIGURE_DEPENDS
     RELATIVE ${PROJECT_SOURCE_DIR}/net/include/sg/net
     ${PROJECT_SOURCE_DIR}/net/include/sg/net/*.h)
-  list(REMOVE_ITEM SG_NET_PUBLIC_HEADERS asio.h ${SG_NET_LEAKY_HEADERS})
+  list(REMOVE_ITEM SG_NET_PUBLIC_HEADERS asio.h)
 
   set(SG_NET_HYGIENE_SOURCES)
   foreach(HEADER IN LISTS SG_NET_PUBLIC_HEADERS)
