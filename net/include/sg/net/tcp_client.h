@@ -5,6 +5,9 @@
 
 #include <sg/export/net.h>
 
+#include <atomic>
+#include <memory>
+
 namespace sg::net {
 
 class SG_NET_EXPORT tcp_client {

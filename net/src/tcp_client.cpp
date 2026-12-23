@@ -115,10 +115,8 @@ void tcp_client::connect(const end_point& endpoint, tcp_session::Callbacks callb
 
     fut.get();
 
-    m_session = tcp_session::create(asio_context(*m_context), std::move(socket),
-                                    std::move(make_transport_cb),
-                                    std::move(callbacks),
-                                    options);
+    m_session = make_tcp_session(asio_context(*m_context), std::move(socket),
+                                 std::move(make_transport_cb), std::move(callbacks), options);
 
     /* Only a negotiated session has a handshake worth waiting on below; the session built the
      * transport, so ask it. */

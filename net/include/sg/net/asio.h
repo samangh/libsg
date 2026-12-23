@@ -11,8 +11,10 @@
 #include <sg/export/net.h>
 
 #include "asio_io_pool.h"
+#include "tcp_session.h"
 #include "tcp_transport.h"
 
+#include <boost/asio/any_io_executor.hpp>
 #include <boost/asio/awaitable.hpp>
 #include <boost/asio/buffer.hpp>
 #include <boost/asio/io_context.hpp>
@@ -25,6 +27,7 @@
 #endif
 
 #include <cstddef>
+#include <memory>
 #include <vector>
 
 namespace sg::net {
@@ -39,6 +42,20 @@ namespace sg::net {
  *          appear @c running. Prefer @c asio_io_pool::stop_async() over calling @c stop()
  *          directly. */
 [[nodiscard]] SG_NET_EXPORT boost::asio::io_context& asio_context(asio_io_pool& pool);
+
+/** @brief Makes a session over an already connected @p socket. Call @c start() on it to run it.
+ *
+ * @param context the context @p socket was created on
+ * @param factory builds the transport that carries the session's bytes, given the session's own
+ *        socket. Empty gives plain TCP; TLS is tls_transport_factory(). The transport is built here
+ *        and lives for the session. */
+[[nodiscard]] SG_NET_EXPORT std::shared_ptr<tcp_session>
+make_tcp_session(boost::asio::io_context& context, boost::asio::ip::tcp::socket socket,
+                 transport_factory factory, tcp_session::Callbacks callbacks,
+                 tcp_session::options_t options);
+
+/** @brief The executor (a strand) that all of @p session's I/O operations run on. */
+[[nodiscard]] SG_NET_EXPORT boost::asio::any_io_executor asio_executor(const tcp_session& session);
 
 #ifdef LIBSG_NET_TLS
 /** @brief The Boost.Asio SSL context inside @p context, e.g. to set a verify mode for mutual TLS. */

@@ -96,10 +96,7 @@ if(LIBSG_NET)
   # Headers that still leak, and are not checked yet
   set(SG_NET_LEAKY_HEADERS
     error.h
-    tcp_client.h
-    tcp_client_sync.h
-    tcp_server.h
-    tcp_session.h)
+    tcp_server.h)
 
   file(GLOB SG_NET_PUBLIC_HEADERS CONFIGURE_DEPENDS
     RELATIVE ${PROJECT_SOURCE_DIR}/net/include/sg/net

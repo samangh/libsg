@@ -436,7 +436,7 @@ tcp_server::listener(std::shared_ptr<boost::asio::ip::tcp::acceptor> acceptor,
             if (m_stop_in_operation.load(std::memory_order::acquire))
                 continue;
 
-            /* Everything below is per-connection: a throw out of tcp_session::create(), or a
+            /* Everything below is per-connection: a throw out of make_tcp_session(), or a
              * bad_alloc from m_sessions.emplace(), must cost us this one connection and not the
              * whole listener. The accepted socket is closed by its own destructor as the stack
              * unwinds. */
@@ -486,7 +486,7 @@ tcp_server::listener(std::shared_ptr<boost::asio::ip::tcp::acceptor> acceptor,
                         m_callbacks.OnSessionPeerFinishedSending.invoke(*this, id);
                     };
 
-                auto sess = tcp_session::create(
+                auto sess = make_tcp_session(
                     asio_context(*m_context),
                     std::move(socket),
                     m_options.make_transport,

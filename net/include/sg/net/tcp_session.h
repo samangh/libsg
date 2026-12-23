@@ -1,27 +1,31 @@
 #pragma once
 
-#include "error.h"
 #include "net.h"
 #include "sg/buffer.h"
 #include "sg/callback.h"
 #include "tcp_native.h"
 #include "tcp_transport.h"
-#include "asio.h"
 
-#include <boost/asio/any_io_executor.hpp>
-#include <boost/asio/awaitable.hpp>
-#include <boost/asio/executor_work_guard.hpp>
-#include <boost/asio/io_context.hpp>
-#include <boost/asio/ip/tcp.hpp>
-#include <boost/asio/strand.hpp>
-#include <boost/asio/use_future.hpp>
+#include <concepts>
+#include <cstddef>
+#include <exception>
+#include <functional>
 #include <memory>
+#include <optional>
+#include <string_view>
+#include <type_traits>
 
 namespace sg::net {
 
-class SG_NET_EXPORT tcp_session : public std::enable_shared_from_this<tcp_session> {
-    struct private_tag { explicit private_tag() = default; };
+namespace detail {
+class tcp_session_impl;
+}
 
+/** @brief One TCP connection.
+ *
+ * Sessions are made by tcp_server and tcp_client (or by @c make_tcp_session() in sg/net/asio.h),
+ * and handed out as @c shared_ptr. */
+class SG_NET_EXPORT tcp_session : public std::enable_shared_from_this<tcp_session> {
   public:
     struct options_t {
         /* if set to true, the `on_data_available_cb_t` will be called when there is data available,
@@ -113,41 +117,33 @@ class SG_NET_EXPORT tcp_session : public std::enable_shared_from_this<tcp_sessio
 
     enum class state_t {running, handshaking, stop_requested, stopping, stopped };
 
-    /** @param factory builds the transport that carries the session's bytes, given the session's
-     *         own socket; see sg/net/tcp_transport.h. Empty gives plain TCP; TLS is
-     *         tls_transport_factory(). The transport is built here and lives for the session. */
-    static std::shared_ptr<tcp_session> create(boost::asio::io_context& context,
-                                               boost::asio::ip::tcp::socket socket,
-                                               transport_factory factory,
-                                               Callbacks callbacks,
-                                               options_t options);
+    tcp_session(const tcp_session&) = delete;
+    tcp_session& operator=(const tcp_session&) = delete;
 
-    tcp_session(private_tag, boost::asio::io_context& context, boost::asio::ip::tcp::socket socket,
-                transport_factory factory, Callbacks cb, options_t options);
-    ~tcp_session();
+    virtual ~tcp_session() = default;
 
-    void start();
+    virtual void start() = 0;
 
     /** Requests a graceful stop and returns immediately.
      *
      *  Queued writes are drained first, so if a write is in flight this does not complete until
      *  that write finishes or hits @c options_t::timeout_msec. Use @c stop_async_force() if you
      *  would rather drop the pending data than wait. */
-    void stop_async();
+    virtual void stop_async() = 0;
 
     /** As @c stop_async(), but closes the socket at once instead of draining.
      *
      *  Any queued or in-flight write is abandoned, so data already passed to @c write() may not
      *  reach the peer. The disconnection is still reported as clean. Safe to call after
      *  @c stop_async() to escalate a graceful stop that is taking too long. */
-    void stop_async_force();
+    virtual void stop_async_force() = 0;
 
-    void wait_until_stopped() const;
+    virtual void wait_until_stopped() const = 0;
 
     /** Blocks until the session has settled either way: it is up and usable, or it has stopped.
      *
      *  Must not be called from a callback. */
-    void wait_until_ready() const;
+    virtual void wait_until_ready() const = 0;
 
     /** returns true only while the session is running and can carry data, and false as soon as a
      * disconnection is requested or in progress.
@@ -155,137 +151,65 @@ class SG_NET_EXPORT tcp_session : public std::enable_shared_from_this<tcp_sessio
      * A session whose transport is still negotiating is NOT connected: it has been reported through
      * OnConnected (so callers can find it), but @c write() refuses data until the handshake lands
      * and it reaches @c running. Use @c state() if you need to tell the phases apart. */
-    [[nodiscard]] bool is_connected() const noexcept;
-    [[nodiscard]] state_t state() const noexcept;
+    [[nodiscard]] virtual bool is_connected() const noexcept = 0;
+    [[nodiscard]] virtual state_t state() const noexcept = 0;
 
     /** Whether the transport negotiates before it can carry data (TLS does, plain TCP does not).
      *  A negotiated session is not usable -- not @c is_connected() -- until its handshake lands. */
-    [[nodiscard]] bool is_negotiated() const noexcept;
+    [[nodiscard]] virtual bool is_negotiated() const noexcept = 0;
 
     /** @brief The error that stopped the session, or @c nullptr if it stopped cleanly.
      *
      * The same exception OnDisconnected is handed. Useful where there is no callback to read it
      * from -- a blocking caller that wants to know why a TLS handshake was refused, say. */
-    [[nodiscard]] std::exception_ptr last_error() const;
+    [[nodiscard]] virtual std::exception_ptr last_error() const = 0;
 
-    [[nodiscard]] end_point local_endpoint() const;
-    [[nodiscard]] end_point remote_endpoint() const;
+    [[nodiscard]] virtual end_point local_endpoint() const = 0;
+    [[nodiscard]] virtual end_point remote_endpoint() const = 0;
 
-    void write(sg::shared_c_buffer<std::byte> msg);
-    void write(std::string_view msg);
-    void write(const void* data, size_t size);
+    virtual void write(sg::shared_c_buffer<std::byte> msg) = 0;
+    virtual void write(std::string_view msg) = 0;
+    virtual void write(const void* data, size_t size) = 0;
 
     /** Bytes given to @c write() that the socket has not taken yet: those still queued, plus the
      *  batch currently being written.
      *
      *  Bytes a stopped session never managed to write stay counted, so this is non-zero after a
      *  @c stop_async_force() that dropped data. */
-    [[nodiscard]] size_t pending_bytes() const noexcept;
+    [[nodiscard]] virtual size_t pending_bytes() const noexcept = 0;
 
-    void set_keepalive(keepalive_t);
-    void set_timeout(unsigned timeoutMSec);
+    virtual void set_keepalive(keepalive_t) = 0;
+    virtual void set_timeout(unsigned timeoutMSec) = 0;
 
     /** note: native sockets should ONLY be handled in the I/O thread ((as native handles are not
-     *  thread). Use @c get_executor or @c run_in_executor to achieve this. */
-    [[nodiscard]] native::socket_t native_handle();
+     *  thread). Use @c run_in_executor to achieve this. */
+    [[nodiscard]] virtual native::socket_t native_handle() = 0;
 
-    /** returns the ASIO executor that all the I/O operations run on */
-    [[nodiscard]] boost::asio::any_io_executor get_executor() const;
-
-    /** runs the passed function in the all the I/O operations runs on */
-    [[nodiscard]] auto run_in_executor(std::invocable<> auto func) {
-        auto fut = boost::asio::dispatch(m_strand, boost::asio::use_future(func));
-        return fut.get();
+    /** Runs @p func where all the session's I/O operations run, and returns what it returns.
+     *
+     *  Blocks until @p func has run, and rethrows anything it throws. Runs it at once if called from
+     *  there already (e.g. from a session callback). */
+    template <std::invocable<> F>
+    [[nodiscard]] auto run_in_executor(F&& func) {
+        using result_t = std::invoke_result_t<F&>;
+        if constexpr (std::is_void_v<result_t>) {
+            run_in_executor_impl([&] { func(); });
+        } else {
+            std::optional<result_t> result;
+            run_in_executor_impl([&] { result.emplace(func()); });
+            return std::move(*result);
+        }
     }
 
-    [[nodiscard]] bool running_in_io_thread() const;
+    [[nodiscard]] virtual bool running_in_io_thread() const = 0;
+
   private:
-    asio_tcp_socket m_socket;
+    /* Only the one implementation, so that sg/net/asio.h can rely on it */
+    friend class detail::tcp_session_impl;
+    tcp_session() = default;
 
-    /* Carries the bytes over m_socket. Never null. Declared after it so it is destroyed first. */
-    std::unique_ptr<tcp_transport> m_transport;
-
-    /* Per-session strand. The socket is not thread-safe, so the reader, writer and close handlers
-     * (which all touch it) must not run concurrently. Routing all three through this strand
-     * serialises them. It does NOT serialise the underlying I/O. */
-    boost::asio::strand<boost::asio::ip::tcp::socket::executor_type> m_strand;
-
-    boost::asio::io_context::executor_type m_io_executor;
-
-    /* Keeps the io_context alive for as long as this session has not finished.
-     *
-     * Otherwise the reader() coroutine is the only thing keeping the context alive, and it ends
-     * when the peer goes away, so a close() racing that could post its teardown into a dead
-     * context. */
-    boost::asio::executor_work_guard<boost::asio::io_context::executor_type> m_work_guard;
-
-    options_t m_options;
-    Callbacks m_callbacks;
-    std::atomic<bool> m_disconnection_callback_owed{false};
-
-    end_point m_local_endpoint {};
-    end_point m_remote_endpoint {};
-
-    std::mutex m_write_mutex;
-    bool m_write_scheduled{false}; //note: need to always lock m_write_mutex
-    std::vector<sg::shared_c_buffer<std::byte>> m_write_msgs{};
-
-    /* Bytes in m_write_msgs (written under m_write_mutex) and bytes in the batch writer() is
-     * sending (written by writer() alone). Atomic so that pending_bytes() can read both without
-     * taking the lock. */
-    std::atomic<size_t> m_queued_bytes{0};
-    std::atomic<size_t> m_writing_bytes{0};
-
-    std::atomic<state_t> m_state{state_t::stopped};
-    std::atomic_flag m_start_called{};
-
-    /* Keeps the session alive while it is half-closed: up for writing, with no reader coroutine
-     * left to hold it (that is what normally does). Set by reader() and released by close_impl(),
-     * both on the strand. */
-    std::shared_ptr<tcp_session> m_self_while_half_closed;
-    mutable std::mutex m_exception_mutex;
-    std::exception_ptr m_exception;
-
-    /* An error raised while a graceful stop was draining the write queue (guarded by
-     * m_exception_mutex). Kept aside rather than reported straight away: whether it actually cost
-     * the peer any data is only known at teardown, which is where close_impl() decides. */
-    std::exception_ptr m_drain_exception;
-
-    /* Set by stop_async_force(): we need to know that the stop was forced, so
-     * that if not all writes are flushed we don't raise an error */
-    std::atomic<bool> m_stop_forced{false};
-
-    /* Records why the session is stopping, if it was still up, or why its drain failed. First
-     * writer wins: the original cause must not be masked by the errors its own teardown provokes.
-     * Call from a catch block. */
-    void record_error();
-
-    /* Runs a member coroutine on the session strand, holding the session alive for its duration. */
-    void spawn(boost::asio::awaitable<void> (tcp_session::*coro)());
-
-    /* Blocks until state() satisfies `done`. `caller` names the public function, for the error
-     * raised when this is called from the I/O pool. */
-    void wait_until(const char* caller, bool (*done)(state_t)) const;
-
-    /* `graceful` lets a negotiated transport sign off with the peer before the socket goes, which
-     * costs a round trip. Only the drain path wants that; an error or a forced stop does not. */
-    void close(bool graceful = false);
-    void close_impl();
-
-    /* Raw socket-option work. NOT thread-safe with respect to other socket access — callers must
-     * either be running on m_strand or be in a phase where no other thread can touch the
-     * socket (e.g. start(), before the reader/writer coroutines are spawned). */
-    void apply_keepalive_unsafe(keepalive_t);
-    void apply_timeout_unsafe(unsigned timeoutMSec);
-
-    boost::asio::awaitable<void> reader();
-    boost::asio::awaitable<void> writer();
-
-    /* The whole life of a session whose transport negotiates: handshake, then read. A plaintext
-     * session has nothing to negotiate, so start() spawns reader() directly instead. */
-    boost::asio::awaitable<void> negotiate_and_read();
-    /* Lets the transport sign off with the peer, then hands over to close_impl(). */
-    boost::asio::awaitable<void> close_gracefully();
+    /* Runs @p func on the session's strand, blocking until it has; rethrows what it throws */
+    virtual void run_in_executor_impl(const std::function<void()>& func) = 0;
 };
 
 }

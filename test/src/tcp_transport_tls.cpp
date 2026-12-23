@@ -713,9 +713,9 @@ TEST_CASE("tls: dont_read is rejected", "[sg::net::tls]") {
         .onDataAvailable = [](tcp_session&, const std::byte*, size_t) {}};
 
     REQUIRE_THROWS_AS(
-        tcp_session::create(context, std::move(socket),
-                            tls_transport_factory(tls_server_config(certs.cert(), certs.key())),
-                            callbacks, {.dont_read = true}),
+        make_tcp_session(context, std::move(socket),
+                         tls_transport_factory(tls_server_config(certs.cert(), certs.key())),
+                         callbacks, {.dont_read = true}),
         std::invalid_argument);
 }
 

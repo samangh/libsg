@@ -2,6 +2,7 @@
 
 #include "helpers.h"
 #include "sg/debug.h"
+#include <sg/net/asio.h>
 #include <sg/net/error.h>
 #include <sg/net/tcp_client.h>
 #include <sg/net/tcp_server.h>
@@ -179,6 +180,21 @@ TEST_CASE("tcp_session: dont_read detects the peer disconnecting", "[sg::net::tc
     REQUIRE(exceptionReported);
 }
 
+
+TEST_CASE("tcp_session: run_in_executor() returns the result, and rethrows",
+          "[sg::net::tcp_session]") {
+    tcp_server server;
+    server.start({ep}, {});
+
+    tcp_client client;
+    client.connect(ep, nullptr, nullptr);
+    auto& session = client.session();
+
+    REQUIRE(session.run_in_executor([&] { return session.running_in_io_thread(); }));
+    REQUIRE(session.run_in_executor([] { return std::string("result"); }) == "result");
+    REQUIRE_THROWS_AS(session.run_in_executor([] { throw std::domain_error("thrown"); }),
+                      std::domain_error);
+}
 
 TEST_CASE("tcp_session: dont_read requires an OnDataAvailable callback", "[sg::net::tcp_session]") {
     tcp_server server;
@@ -956,7 +972,7 @@ TEST_CASE("tcp_session: a half-closed session keeps itself alive until it ends",
     std::atomic<bool> disconnected{false};
     std::exception_ptr disconnect_ex;
     {
-        auto session = tcp_session::create(
+        auto session = make_tcp_session(
             ctx, acceptor.accept(), {},
             tcp_session::Callbacks{
                 .onDisconnected =

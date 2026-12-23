@@ -1,17 +1,27 @@
 #include "sg/net/tcp_session.h"
+#include "sg/net/asio.h"
 #include "sg/net/tcp_native.h"
 #include "tcp_transport_plain.h"
 #include "sg/debug.h"
 
+#include <boost/asio/any_io_executor.hpp>
+#include <boost/asio/awaitable.hpp>
+#include <boost/asio/co_spawn.hpp>
 #include <boost/asio/detached.hpp>
 #include <boost/asio/dispatch.hpp>
-#include <boost/asio/co_spawn.hpp>
+#include <boost/asio/executor_work_guard.hpp>
+#include <boost/asio/io_context.hpp>
+#include <boost/asio/strand.hpp>
+#include <boost/asio/use_future.hpp>
 
 #include <fmt/format.h>
 
+#include <atomic>
+#include <mutex>
 #include <stdexcept>
+#include <vector>
 
-namespace sg::net {
+namespace sg::net::detail {
 namespace {
 
 /* The session is still up -- carrying data, or negotiating its way there -- as opposed to already
@@ -22,18 +32,134 @@ constexpr bool is_alive(tcp_session::state_t state) {
 
 } // namespace
 
-std::shared_ptr<tcp_session> tcp_session::create(boost::asio::io_context& context,
-                                                 boost::asio::ip::tcp::socket socket,
-                                                 transport_factory factory,
-                                                 Callbacks callbacks, options_t options) {
+class tcp_session_impl final : public tcp_session {
+  public:
+    tcp_session_impl(boost::asio::io_context& context, boost::asio::ip::tcp::socket socket,
+                     transport_factory factory, Callbacks cb, options_t options);
+    ~tcp_session_impl() override;
 
-    return std::make_shared<tcp_session>(private_tag{}, context, std::move(socket),
-                                         std::move(factory), std::move(callbacks), options);
-}
+    void start() override;
+    void stop_async() override;
+    void stop_async_force() override;
+    void wait_until_stopped() const override;
+    void wait_until_ready() const override;
+    [[nodiscard]] bool is_connected() const noexcept override;
+    [[nodiscard]] state_t state() const noexcept override;
+    [[nodiscard]] bool is_negotiated() const noexcept override;
+    [[nodiscard]] std::exception_ptr last_error() const override;
+    [[nodiscard]] end_point local_endpoint() const override;
+    [[nodiscard]] end_point remote_endpoint() const override;
+    void write(sg::shared_c_buffer<std::byte> msg) override;
+    void write(std::string_view msg) override;
+    void write(const void* data, size_t size) override;
+    [[nodiscard]] size_t pending_bytes() const noexcept override;
+    void set_keepalive(keepalive_t) override;
+    void set_timeout(unsigned timeoutMSec) override;
+    [[nodiscard]] native::socket_t native_handle() override;
+    [[nodiscard]] bool running_in_io_thread() const override;
 
-tcp_session::tcp_session(private_tag, boost::asio::io_context& context,
-                         boost::asio::ip::tcp::socket socket,
-                         transport_factory factory, Callbacks cb, options_t options)
+    /** The strand all the session's I/O runs on */
+    [[nodiscard]] boost::asio::any_io_executor get_executor() const;
+
+  private:
+    asio_tcp_socket m_socket;
+
+    /* Carries the bytes over m_socket. Never null. Declared after it so it is destroyed first. */
+    std::unique_ptr<tcp_transport> m_transport;
+
+    /* Per-session strand. The socket is not thread-safe, so the reader, writer and close handlers
+     * (which all touch it) must not run concurrently. Routing all three through this strand
+     * serialises them. It does NOT serialise the underlying I/O. */
+    boost::asio::strand<boost::asio::ip::tcp::socket::executor_type> m_strand;
+
+    boost::asio::io_context::executor_type m_io_executor;
+
+    /* Keeps the io_context alive for as long as this session has not finished.
+     *
+     * Otherwise the reader() coroutine is the only thing keeping the context alive, and it ends
+     * when the peer goes away, so a close() racing that could post its teardown into a dead
+     * context. */
+    boost::asio::executor_work_guard<boost::asio::io_context::executor_type> m_work_guard;
+
+    options_t m_options;
+    Callbacks m_callbacks;
+    std::atomic<bool> m_disconnection_callback_owed{false};
+
+    end_point m_local_endpoint {};
+    end_point m_remote_endpoint {};
+
+    std::mutex m_write_mutex;
+    bool m_write_scheduled{false}; //note: need to always lock m_write_mutex
+    std::vector<sg::shared_c_buffer<std::byte>> m_write_msgs{};
+
+    /* Bytes in m_write_msgs (written under m_write_mutex) and bytes in the batch writer() is
+     * sending (written by writer() alone). Atomic so that pending_bytes() can read both without
+     * taking the lock. */
+    std::atomic<size_t> m_queued_bytes{0};
+    std::atomic<size_t> m_writing_bytes{0};
+
+    std::atomic<state_t> m_state{state_t::stopped};
+    std::atomic_flag m_start_called{};
+
+    /* Keeps the session alive while it is half-closed: up for writing, with no reader coroutine
+     * left to hold it (that is what normally does). Set by reader() and released by close_impl(),
+     * both on the strand. */
+    std::shared_ptr<tcp_session> m_self_while_half_closed;
+    mutable std::mutex m_exception_mutex;
+    std::exception_ptr m_exception;
+
+    /* An error raised while a graceful stop was draining the write queue (guarded by
+     * m_exception_mutex). Kept aside rather than reported straight away: whether it actually cost
+     * the peer any data is only known at teardown, which is where close_impl() decides. */
+    std::exception_ptr m_drain_exception;
+
+    /* Set by stop_async_force(): we need to know that the stop was forced, so
+     * that if not all writes are flushed we don't raise an error */
+    std::atomic<bool> m_stop_forced{false};
+
+    /* Records why the session is stopping, if it was still up, or why its drain failed. First
+     * writer wins: the original cause must not be masked by the errors its own teardown provokes.
+     * Call from a catch block. */
+    void record_error();
+
+    /* Runs a member coroutine on the session strand, holding the session alive for its duration. */
+    void spawn(boost::asio::awaitable<void> (tcp_session_impl::*coro)());
+
+    /* Blocks until state() satisfies `done`. `caller` names the public function, for the error
+     * raised when this is called from the I/O pool. */
+    void wait_until(const char* caller, bool (*done)(state_t)) const;
+
+    /* `graceful` lets a negotiated transport sign off with the peer before the socket goes, which
+     * costs a round trip. Only the drain path wants that; an error or a forced stop does not. */
+    void close(bool graceful = false);
+    void close_impl();
+
+    /* Raw socket-option work. NOT thread-safe with respect to other socket access — callers must
+     * either be running on m_strand or be in a phase where no other thread can touch the
+     * socket (e.g. start(), before the reader/writer coroutines are spawned). */
+    void apply_keepalive_unsafe(keepalive_t);
+    void apply_timeout_unsafe(unsigned timeoutMSec);
+
+    boost::asio::awaitable<void> reader();
+    boost::asio::awaitable<void> writer();
+
+    /* The whole life of a session whose transport negotiates: handshake, then read. A plaintext
+     * session has nothing to negotiate, so start() spawns reader() directly instead. */
+    boost::asio::awaitable<void> negotiate_and_read();
+    /* Lets the transport sign off with the peer, then hands over to close_impl(). */
+    boost::asio::awaitable<void> close_gracefully();
+
+    void run_in_executor_impl(const std::function<void()>& func) override;
+
+    [[nodiscard]] std::shared_ptr<tcp_session_impl> shared_from_impl() {
+        return std::static_pointer_cast<tcp_session_impl>(shared_from_this());
+    }
+};
+
+
+tcp_session_impl::tcp_session_impl(boost::asio::io_context& context,
+                                   boost::asio::ip::tcp::socket socket,
+                                   transport_factory factory, Callbacks cb, options_t options)
 : m_socket(std::move(socket)),
   /* Built here, now that m_socket is settled into place, so the transport can bind to it for life
    * rather than being handed it on every call. */
@@ -61,11 +187,11 @@ tcp_session::tcp_session(private_tag, boost::asio::io_context& context,
  *   - OnDisconnected/OnDisconnected callbacks are on the strand, which has a shared_ptr to this class
  *   - OnConnected is done on start()
  */
-tcp_session::~tcp_session() {
+tcp_session_impl::~tcp_session_impl() {
     assert(m_state == state_t::stopped);
 }
 
-void tcp_session::start() {
+void tcp_session_impl::start() {
     if (m_start_called.test_and_set(std::memory_order::acq_rel))
         SG_THROW(std::logic_error,
                  "tcp_session::start() has already been called; a session cannot be restarted");
@@ -122,7 +248,7 @@ void tcp_session::start() {
         if (!isNegotiatedType && m_callbacks.onNegotiated)
             m_callbacks.onNegotiated.invoke(*this);
 
-        spawn(isNegotiatedType ? &tcp_session::negotiate_and_read : &tcp_session::reader);
+        spawn(isNegotiatedType ? &tcp_session_impl::negotiate_and_read : &tcp_session_impl::reader);
     } catch (...) {
         /* if clean closing, do not throw error */
         record_error();
@@ -139,7 +265,7 @@ void tcp_session::start() {
     }
 }
 
-boost::asio::awaitable<void> tcp_session::negotiate_and_read() {
+boost::asio::awaitable<void> tcp_session_impl::negotiate_and_read() {
     try {
         co_await m_transport->handshake();
 
@@ -167,14 +293,14 @@ boost::asio::awaitable<void> tcp_session::negotiate_and_read() {
     co_await reader();
 }
 
-boost::asio::awaitable<void> tcp_session::close_gracefully() {
+boost::asio::awaitable<void> tcp_session_impl::close_gracefully() {
     /* Best effort by contract: shutdown() does not throw, because close_impl() has to run. */
     co_await m_transport->shutdown();
 
     close_impl();
 }
 
-void tcp_session::write(sg::shared_c_buffer<std::byte> msg) {
+void tcp_session_impl::write(sg::shared_c_buffer<std::byte> msg) {
     bool need_spawn = false;
     {
         std::lock_guard lock(m_write_mutex);
@@ -199,26 +325,26 @@ void tcp_session::write(sg::shared_c_buffer<std::byte> msg) {
 
     //co_spawn might be slow, so have it outside the lock
     if (need_spawn)
-        spawn(&tcp_session::writer);
+        spawn(&tcp_session_impl::writer);
 }
 
-void tcp_session::write(std::string_view msg) {
+void tcp_session_impl::write(std::string_view msg) {
     auto buff = sg::make_shared_c_buffer<std::byte>(msg.size());
     std::memcpy(buff.get(), msg.data(), msg.size());
     write(std::move(buff));
 }
-void tcp_session::write(const void* data, size_t size) {
+void tcp_session_impl::write(const void* data, size_t size) {
     auto ptr = sg::make_shared_c_buffer<std::byte>(size);
     std::memcpy(ptr.get(), data, size);
     write(std::move(ptr));
 }
 
-void tcp_session::apply_keepalive_unsafe(keepalive_t keepAliveParameters) {
+void tcp_session_impl::apply_keepalive_unsafe(keepalive_t keepAliveParameters) {
     sg::net::native::set_keepalive(m_socket.native_handle(), keepAliveParameters);
     m_options.keepalive = keepAliveParameters;
 }
 
-void tcp_session::apply_timeout_unsafe(unsigned timeoutMSec) {
+void tcp_session_impl::apply_timeout_unsafe(unsigned timeoutMSec) {
     /* this has no effect in async read/write, but we apply it anyway just in case the user uses
      * the native_handle */
     sg::net::native::set_timeout(m_socket.native_handle(), timeoutMSec);
@@ -234,31 +360,35 @@ void tcp_session::apply_timeout_unsafe(unsigned timeoutMSec) {
  *
  * boost::asio::dispatch runs the task inline if the caller is already on m_strand (e.g. invoked
  * from on_data_cb), so fut.get() will return immediately in that case rather than deadlocking. */
-void tcp_session::set_keepalive(keepalive_t keepAliveParameters) {
+void tcp_session_impl::set_keepalive(keepalive_t keepAliveParameters) {
     run_in_executor([this, keepAliveParameters]() { apply_keepalive_unsafe(keepAliveParameters); });
 }
 
-void tcp_session::set_timeout(unsigned timeoutMSec) {
+void tcp_session_impl::set_timeout(unsigned timeoutMSec) {
     run_in_executor([this, timeoutMSec]() { apply_timeout_unsafe(timeoutMSec); });
 }
 
-size_t tcp_session::pending_bytes() const noexcept {
+void tcp_session_impl::run_in_executor_impl(const std::function<void()>& func) {
+    boost::asio::dispatch(m_strand, boost::asio::use_future(func)).get();
+}
+
+size_t tcp_session_impl::pending_bytes() const noexcept {
     return m_queued_bytes.load(std::memory_order::relaxed) +
            m_writing_bytes.load(std::memory_order::relaxed);
 }
 
-enum tcp_session::state_t tcp_session::state() const noexcept {
+tcp_session::state_t tcp_session_impl::state() const noexcept {
     return m_state.load(std::memory_order::acquire);
 }
 
-native::socket_t tcp_session::native_handle() { return m_socket.native_handle(); }
-boost::asio::any_io_executor tcp_session::get_executor() const {return m_strand;}
+native::socket_t tcp_session_impl::native_handle() { return m_socket.native_handle(); }
+boost::asio::any_io_executor tcp_session_impl::get_executor() const { return m_strand; }
 
-bool tcp_session::running_in_io_thread() const {
+bool tcp_session_impl::running_in_io_thread() const {
     return m_io_executor.running_in_this_thread();
 }
 
-void tcp_session::stop_async() {
+void tcp_session_impl::stop_async() {
     bool shouldClose = false;
 
     {
@@ -290,7 +420,7 @@ void tcp_session::stop_async() {
         close(true);
 }
 
-void tcp_session::stop_async_force() {
+void tcp_session_impl::stop_async_force() {
     /* Before close(): close_impl() reads it to know the data left behind was dropped on purpose */
     m_stop_forced.store(true, std::memory_order::release);
 
@@ -303,43 +433,43 @@ void tcp_session::stop_async_force() {
      * close_gracefully() falls through to close_impl() -- this escalates rather than waits. On the
      * strand (the socket is not thread-safe); the double close with close_impl() is harmless. */
     if (m_state.load(std::memory_order::acquire) == state_t::stopping)
-        boost::asio::dispatch(m_strand, [self = shared_from_this()] {
+        boost::asio::dispatch(m_strand, [self = shared_from_impl()] {
             boost::system::error_code ec;
             self->m_socket.close(ec);
         });
 }
 
-void tcp_session::wait_until_stopped() const {
+void tcp_session_impl::wait_until_stopped() const {
     wait_until("wait_until_stopped", [](state_t s) { return s == state_t::stopped; });
 }
 
-void tcp_session::wait_until_ready() const {
+void tcp_session_impl::wait_until_ready() const {
     wait_until("wait_until_ready",
                [](state_t s) { return s == state_t::stopped || s == state_t::running; });
 }
 
-bool tcp_session::is_connected() const noexcept {
+bool tcp_session_impl::is_connected() const noexcept {
     /* `handshaking` does NOT count: the session has been reported connected so callers can find
      * it, but it cannot carry data and refuses writes until the handshake lands. */
     return m_state.load(std::memory_order::acquire) == state_t::running;
 }
 
-bool tcp_session::is_negotiated() const noexcept { return m_transport->is_negotiated_transport_type(); }
+bool tcp_session_impl::is_negotiated() const noexcept { return m_transport->is_negotiated_transport_type(); }
 
-std::exception_ptr tcp_session::last_error() const {
+std::exception_ptr tcp_session_impl::last_error() const {
     std::lock_guard lock(m_exception_mutex);
     return m_exception;
 }
 
-end_point tcp_session::local_endpoint() const {
+end_point tcp_session_impl::local_endpoint() const {
     return m_local_endpoint;
 }
 
-end_point tcp_session::remote_endpoint() const {
+end_point tcp_session_impl::remote_endpoint() const {
     return m_remote_endpoint;
 }
 
-void tcp_session::record_error() {
+void tcp_session_impl::record_error() {
     const auto state = m_state.load(std::memory_order::acquire);
 
     if (is_alive(state)) {
@@ -356,12 +486,12 @@ void tcp_session::record_error() {
     }
 }
 
-void tcp_session::spawn(boost::asio::awaitable<void> (tcp_session::*coro)()) {
-    co_spawn(m_strand, [self = shared_from_this(), coro] { return (self.get()->*coro)(); },
+void tcp_session_impl::spawn(boost::asio::awaitable<void> (tcp_session_impl::*coro)()) {
+    co_spawn(m_strand, [self = shared_from_impl(), coro] { return (self.get()->*coro)(); },
              boost::asio::detached);
 }
 
-void tcp_session::wait_until(const char* caller, bool (*done)(state_t)) const {
+void tcp_session_impl::wait_until(const char* caller, bool (*done)(state_t)) const {
     /* All session handlers -- callbacks, reader/writer, close_impl -- run on m_strand, so waiting
      * from inside one would block the very handler being waited for. */
     if (running_in_io_thread())
@@ -376,7 +506,7 @@ void tcp_session::wait_until(const char* caller, bool (*done)(state_t)) const {
         m_state.wait(val, std::memory_order::acquire);
 }
 
-void tcp_session::close(bool graceful) {
+void tcp_session_impl::close(bool graceful) {
     // Transition to closing. Only one caller succeeds.
     auto cur = m_state.load(std::memory_order::acquire);
     while (cur == state_t::running || cur == state_t::stop_requested ||
@@ -392,15 +522,15 @@ void tcp_session::close(bool graceful) {
             // on the session strand (same strand the reader and writer run on).
 
             if (graceful && cur != state_t::handshaking)
-                spawn(&tcp_session::close_gracefully);
+                spawn(&tcp_session_impl::close_gracefully);
             else
-                boost::asio::dispatch(m_strand, [self = shared_from_this()] { self->close_impl(); });
+                boost::asio::dispatch(m_strand, [self = shared_from_impl()] { self->close_impl(); });
             return;
         }
     }
     // already closing or stopped — nothing to do
 }
-void tcp_session::close_impl() {
+void tcp_session_impl::close_impl() {
     /* graceful disconnection  */
     try {
         if (m_socket.is_open())
@@ -452,7 +582,7 @@ void tcp_session::close_impl() {
     m_self_while_half_closed.reset();
 }
 
-boost::asio::awaitable<void> tcp_session::reader() {
+boost::asio::awaitable<void> tcp_session_impl::reader() {
     bool peer_finished = false; // the peer finished sending, and the session stays up (half-close)
     bool draining = false;      // the peer finished sending while a graceful stop drains
 
@@ -555,7 +685,7 @@ boost::asio::awaitable<void> tcp_session::reader() {
     close();
 }
 
-boost::asio::awaitable<void> tcp_session::writer() {
+boost::asio::awaitable<void> tcp_session_impl::writer() {
     try {
         for (;;) {
             unsigned timeoutMSec;
@@ -610,4 +740,21 @@ boost::asio::awaitable<void> tcp_session::writer() {
 
     close();
 }
+} // namespace sg::net::detail
+
+namespace sg::net {
+
+std::shared_ptr<tcp_session> make_tcp_session(boost::asio::io_context& context,
+                                              boost::asio::ip::tcp::socket socket,
+                                              transport_factory factory,
+                                              tcp_session::Callbacks callbacks,
+                                              tcp_session::options_t options) {
+    return std::make_shared<detail::tcp_session_impl>(context, std::move(socket), std::move(factory),
+                                                      std::move(callbacks), options);
+}
+
+boost::asio::any_io_executor asio_executor(const tcp_session& session) {
+    return static_cast<const detail::tcp_session_impl&>(session).get_executor();
+}
+
 } // namespace sg::net
