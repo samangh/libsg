@@ -23,6 +23,11 @@ namespace sg::net {
  *
  * This is a wrapper around tcp_client(). The last commit that had a different implemenation of
  * this is a0c2fad.
+ *
+ * A read on a connection that has been lost throws the sg::exceptions::net error that ended it,
+ * e.g. connection_closed if the peer hung up. The one exception is time_out, which is given as
+ * system_error with code() == std::errc::timed_out: from a read, time_out means "nothing arrived
+ * in time, try again", which a lost connection is not.
  */
 class SG_NET_EXPORT tcp_client_sync {
   public:
@@ -42,7 +47,7 @@ class SG_NET_EXPORT tcp_client_sync {
      * returned by a later read, even if this call throws.
      *
      * @throws sg::exceptions::net::time_out if the bytes don't all arrive before the timeout
-     *         expires, sg::exceptions::net::other on other networking errors.
+     *         expires, or why the connection was lost (see the class notes).
      */
     [[nodiscard]] std::string read(size_t size);
 
@@ -53,7 +58,7 @@ class SG_NET_EXPORT tcp_client_sync {
      * and returned by a later read.
      *
      * @throws sg::exceptions::net::time_out if no delimiter arrives before the timeout expires,
-     *         sg::exceptions::net::other on other networking errors.
+     *         or why the connection was lost (see the class notes).
      */
     [[nodiscard]] std::string read_until(std::string_view delimiter);
 
@@ -61,7 +66,7 @@ class SG_NET_EXPORT tcp_client_sync {
      * @brief Reads whatever data is available.
      *
      * @throws sg::exceptions::net::time_out if no data arrives before the timeout expires,
-     *         sg::exceptions::net::other on other networking errors.
+     *         or why the connection was lost (see the class notes).
      */
     [[nodiscard]] std::string read_some();
 

@@ -7,6 +7,7 @@
 #include <type_traits>
 #include <utility>
 #include <catch2/catch_test_macros.hpp>
+#include <boost/asio.hpp>
 #include <sg/net/tcp_client_sync.h>
 #include <sg/net/tcp_server.h>
 
@@ -330,6 +331,40 @@ TEST_CASE("tcp_client_sync: is_connected() goes false when the peer departs",
         std::this_thread::sleep_for(std::chrono::milliseconds(5));
     REQUIRE_FALSE(client.is_connected());
 
-    /* net::other, not net::time_out: the peer really went, this is not a timeout */
-    REQUIRE_THROWS_AS(client.read_some(), sg::exceptions::net::other);
+    /* the reason the connection went, not net::time_out: the peer really went */
+    REQUIRE_THROWS_AS(client.read_some(), sg::exceptions::net::connection_closed);
+}
+
+TEST_CASE("tcp_client_sync: a connection lost to a write timeout reads as errc::timed_out",
+          "[sg::net::tcp_client_sync]") {
+    scoped_deadline watchdog("a stalled write never timed out");
+
+    /* A peer that never reads, with a small receive window, so a large write cannot complete */
+    boost::asio::io_context ctx;
+    boost::asio::ip::tcp::acceptor acceptor(ctx, {boost::asio::ip::make_address("127.0.0.1"), 0});
+    acceptor.set_option(boost::asio::socket_base::receive_buffer_size(2048));
+    boost::asio::ip::tcp::socket peer(ctx);
+
+    tcp_client_sync client;
+    {
+        std::jthread accepting([&] { acceptor.accept(peer); });
+        client.connect(end_point("127.0.0.1", acceptor.local_endpoint().port()),
+                       {.timeout_msec = 300, .send_buffer_size = 4096});
+    }
+
+    /* the write times out, and that takes the connection down */
+    client.write(std::string(8u << 20, 'x'));
+    for (int i = 0; i < 400 && client.is_connected(); ++i)
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    REQUIRE_FALSE(client.is_connected());
+
+    /* not net::time_out, which from a read would mean "nothing yet, try again" */
+    try {
+        (void)client.read_some();
+        FAIL("read_some() on a lost connection returned");
+    } catch (const sg::exceptions::net::time_out&) {
+        FAIL("a lost connection was reported as a read timeout");
+    } catch (const sg::exceptions::net::system_error& e) {
+        REQUIRE(e.code() == std::errc::timed_out);
+    }
 }

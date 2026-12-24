@@ -66,16 +66,20 @@ void tcp_client_sync::disconnect() noexcept {
 bool tcp_client_sync::is_connected() const { return m_client.is_connected(); }
 
 void tcp_client_sync::throw_disconnect_error() const {
-    /* All exceptions are given as net::other. This functions is only called as by `wait_for(..)`
-     * during a read.
+    /* Reports why the connection went. Only called by `wait_for(..)` during a read.
      *
-     * Note: do not be tempted to translate `exceptions::net::time_out`. This is because a time-out
-     * error may indicate to the user that read just timed out (ad they can try again), but in this
-     * case the connection is already closed (and the time-out is a sideffect).
+     * A net::time_out is given as a system_error with errc::timed_out: from a read, time_out tells
+     * the user that the read timed out and they can try again, but here the connection is already
+     * gone (a write timed out, or the OS gave up on the peer). Every other sg::exceptions::net
+     * error is reported as it is.
      */
     if (m_error) {
         try {
             std::rethrow_exception(m_error);
+        } catch (const exceptions::net::time_out&) {
+            SG_THROW(exceptions::net::system_error, std::make_error_code(std::errc::timed_out));
+        } catch (const exceptions::net::any&) {
+            throw;
         } catch (const std::exception& e) {
             SG_THROW(exceptions::net::other, e.what());
         } catch (...) {
