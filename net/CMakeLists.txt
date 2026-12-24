@@ -22,7 +22,6 @@ setup_library(
       src/interfaces_win32.cpp,
       src/interfaces_posix.cpp>
     src/tcp_transport_plain.cpp
-    src/tcp_transport.cpp
     src/tcp_session.cpp
     src/tcp_server.cpp
     src/asio_io_pool.cpp
