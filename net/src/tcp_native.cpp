@@ -5,6 +5,7 @@
 #include <cerrno>
 #include <limits>
 #include <stdexcept>
+#include <type_traits>
 #if defined(_WIN32)
     // careful, order of these headers can matter
     #include <Winsock2.h>
@@ -15,6 +16,11 @@
     #include <netinet/ip.h>
     #include <netinet/tcp.h>
     #include <sys/socket.h>
+#endif
+
+#if defined(_WIN32)
+static_assert(std::is_same_v<SOCKET, sg::net::native::socket_t>,
+              "sg::net::native::socket_t must be SOCKET");
 #endif
 
 /* Apple calls the idle time TCP_KEEPALIVE; everywhere else it is TCP_KEEPIDLE */

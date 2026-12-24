@@ -2,15 +2,14 @@
 #include <sg/export/net.h>
 #include "net.h"
 
-#if defined(_WIN32)
-    #include <Winsock2.h>
-#endif
+#include <cstdint>
 
 /* These throw sg::exceptions::net::system_error if the operating system refuses the call */
 namespace sg::net::native {
 
+/* Windows' SOCKET, an UINT_PTR, spelled without <Winsock2.h>: that would bring <windows.h> */
 #if defined(_WIN32)
-typedef SOCKET socket_t;
+typedef std::uintptr_t socket_t;
 #else
 typedef int socket_t;
 #endif
