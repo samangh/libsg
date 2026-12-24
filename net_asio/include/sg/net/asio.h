@@ -6,13 +6,16 @@
  * The rest of sg::net's headers keep Boost to themselves. This is the one that does not: include
  * it to reach the Asio objects underneath, e.g. to post your own work onto a pool. Doing so makes
  * Boost a dependency of your code.
+ *
+ * Link sg::net::asio, not just sg::net, to use it: that target provides this header, and Boost
+ * with it.
  */
 
 #include <sg/export/net.h>
 
-#include "io_pool.h"
-#include "tcp_session.h"
-#include "tcp_transport.h"
+#include <sg/net/io_pool.h>
+#include <sg/net/tcp_session.h>
+#include <sg/net/tcp_transport.h>
 
 #include <boost/asio/any_io_executor.hpp>
 #include <boost/asio/awaitable.hpp>
@@ -22,7 +25,7 @@
 #include <boost/system/error_code.hpp>
 
 #ifdef LIBSG_NET_TLS
-    #include "tls.h"
+    #include <sg/net/tls.h>
 
     #include <boost/asio/ssl/context.hpp>
 #endif

@@ -72,7 +72,7 @@ setup_executable(
   INCLUDE_PRIVATE
   LINK_PRIVATE
     sg::common
-    $<$<BOOL:${LIBSG_NET}>:sg::net>
+    $<$<BOOL:${LIBSG_NET}>:sg::net::asio>
     Boost::boost
     Catch2::Catch2WithMain
 
@@ -91,13 +91,12 @@ setup_executable(
 
 ##
 ## Header hygiene: each public sg::net header is compiled on its own, and fails the build if it
-## pulls in Boost or OpenSSL. sg/net/asio.h is exempt: it is the opt-in header for Asio interop.
+## pulls in Boost or OpenSSL. sg/net/asio.h, which does, is sg::net::asio's and lives apart.
 ##
 if(LIBSG_NET)
   file(GLOB SG_NET_PUBLIC_HEADERS CONFIGURE_DEPENDS
     RELATIVE ${PROJECT_SOURCE_DIR}/net/include/sg/net
     ${PROJECT_SOURCE_DIR}/net/include/sg/net/*.h)
-  list(REMOVE_ITEM SG_NET_PUBLIC_HEADERS asio.h)
 
   set(SG_NET_HYGIENE_SOURCES)
   foreach(HEADER IN LISTS SG_NET_PUBLIC_HEADERS)

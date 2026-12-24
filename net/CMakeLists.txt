@@ -32,15 +32,18 @@ setup_library(
   INCLUDE_INTERFACE
   INCLUDE_PUBLIC
   INCLUDE_PRIVATE
+    # sg/net/asio.h, which is sg::net::asio's (see net_asio/CMakeLists.txt)
+    ${PROJECT_SOURCE_DIR}/net_asio/include
   LINK_INTERFACE
   LINK_PUBLIC
     sg::common
-    # Public for the opt-in sg/net/asio.h, the one public header that includes Boost.Asio (and,
-    # with TLS, its OpenSSL-backed ssl::context)
-    Boost::boost
+    # for tls_context::native_handle(), which hands out the OpenSSL context
     $<$<BOOL:${LIBSG_TLS}>:OpenSSL::SSL OpenSSL::Crypto>
     $<$<OR:$<BOOL:${MSYS2}>,$<BOOL:${WIN32}>>:Mswsock Ws2_32>
   LINK_PRIVATE
+    # No public sg::net header uses it; sg::net::asio passes it on to those that want Asio. (It
+    # reaches sg::net's users all the same, through sg::common, for sg/uuid.h.)
+    Boost::boost
     $<$<BOOL:${WIN32}>:iphlpapi> # for GetAdaptersAddresses() in src/interfaces_win32.cpp
   COMPILE_OPTIONS_INTERFACE
   COMPILE_OPTIONS_PUBLIC

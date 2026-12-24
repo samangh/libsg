@@ -96,6 +96,7 @@ add_subdirectory(common)
 
 if (LIBSG_NET)
   add_subdirectory(net)
+  add_subdirectory(net_asio)
 endif ()
 
 if(LIBSG_IMGUI)
