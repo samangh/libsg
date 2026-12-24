@@ -9,7 +9,7 @@
 namespace sg::net {
 
 namespace detail {
-class asio_io_pool_impl;
+class io_pool_impl;
 }
 
 /**
@@ -52,7 +52,7 @@ class asio_io_pool_impl;
  *
  * @see boost::asio::io_context
  */
-class SG_NET_EXPORT asio_io_pool {
+class SG_NET_EXPORT io_pool {
   public:
     /**
      * @brief Lifecycle state of the pool.
@@ -71,12 +71,12 @@ class SG_NET_EXPORT asio_io_pool {
      * The callback runs on a dedicated thread; see the class-level
      * "Stopped callback re-entrancy" notes for the operations it may perform.
      */
-    CREATE_CALLBACK(stopped_cb_t, void(asio_io_pool&))
+    CREATE_CALLBACK(stopped_cb_t, void(io_pool&))
 
-    asio_io_pool(const asio_io_pool&) = delete;
-    asio_io_pool& operator=(const asio_io_pool&) = delete;
+    io_pool(const io_pool&) = delete;
+    io_pool& operator=(const io_pool&) = delete;
 
-    virtual ~asio_io_pool() = default;
+    virtual ~io_pool() = default;
 
     /**
      * @brief Starts the worker threads and begins running the @c io_context.
@@ -188,13 +188,13 @@ class SG_NET_EXPORT asio_io_pool {
      * @param onStoppedCallBack  Optional callback invoked once per stop cycle.
      *                           Maybe @c nullptr.
      */
-    [[nodiscard]] static std::shared_ptr<asio_io_pool>
+    [[nodiscard]] static std::shared_ptr<io_pool>
     create(size_t noWorkers, bool enableGuard, stopped_cb_t onStoppedCallBack);
 
   private:
     /* Only the one implementation, so that asio_context() can rely on it */
-    friend class detail::asio_io_pool_impl;
-    asio_io_pool() = default;
+    friend class detail::io_pool_impl;
+    io_pool() = default;
 };
 
 }

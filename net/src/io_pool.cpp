@@ -1,4 +1,4 @@
-#include "sg/net/asio_io_pool.h"
+#include "sg/net/io_pool.h"
 #include "sg/net/asio.h"
 
 #include "sg/debug.h"
@@ -15,10 +15,10 @@
 
 namespace sg::net::detail {
 
-class asio_io_pool_impl final : public asio_io_pool {
+class io_pool_impl final : public io_pool {
   public:
-    asio_io_pool_impl(size_t noWorkers, bool enableGuard, stopped_cb_t onStoppedCallBack);
-    ~asio_io_pool_impl() override;
+    io_pool_impl(size_t noWorkers, bool enableGuard, stopped_cb_t onStoppedCallBack);
+    ~io_pool_impl() override;
 
     bool run() override;
     void restart() override;
@@ -66,8 +66,7 @@ class asio_io_pool_impl final : public asio_io_pool {
     std::jthread m_cb_thread;
 };
 
-asio_io_pool_impl::asio_io_pool_impl(size_t noWorkers, bool enableGuard,
-                                     stopped_cb_t onStoppedCallBack)
+io_pool_impl::io_pool_impl(size_t noWorkers, bool enableGuard, stopped_cb_t onStoppedCallBack)
     : m_context(noWorkers),
       m_no_workers(noWorkers),
       m_guard_enabled(enableGuard),
@@ -77,18 +76,18 @@ asio_io_pool_impl::asio_io_pool_impl(size_t noWorkers, bool enableGuard,
     assert (noWorkers != 0);
 }
 
-asio_io_pool_impl::~asio_io_pool_impl() {
+io_pool_impl::~io_pool_impl() {
     stop_async();
     wait_for_stop();
 }
 
 
-bool asio_io_pool_impl::run() {
+bool io_pool_impl::run() {
     /* re-entry from inside the stopped-callback would deadlock (run() waits for
      * the cycle to finish, which is finalised by the callback thread itself). */
     if (in_stopped_callback())
         SG_THROW(std::logic_error,
-                 "asio_io_pool::run() must not be called from the stopped callback");
+                 "io_pool::run() must not be called from the stopped callback");
 
     /* can't interleave with stop_async() or another run() */
     std::lock_guard lock(m_mutex);
@@ -152,7 +151,7 @@ bool asio_io_pool_impl::run() {
     }
 }
 
-bool asio_io_pool_impl::running_in_pool_thread() const {
+bool io_pool_impl::running_in_pool_thread() const {
     if (in_stopped_callback())
         return true;
 
@@ -162,19 +161,19 @@ bool asio_io_pool_impl::running_in_pool_thread() const {
     return context.get_executor().running_in_this_thread();
 }
 
-bool asio_io_pool_impl::is_running() const {
+bool io_pool_impl::is_running() const {
     return m_cycle_active.load(std::memory_order_acquire) && !m_context.stopped();
 }
 
-size_t asio_io_pool_impl::worker_count() const { return m_no_workers; }
+size_t io_pool_impl::worker_count() const { return m_no_workers; }
 
-asio_io_pool::state_t asio_io_pool_impl::state() const {
+io_pool::state_t io_pool_impl::state() const {
     if (!m_cycle_active.load(std::memory_order_acquire))
         return state_t::stopped;
     return m_context.stopped() ? state_t::stopping : state_t::running;
 }
 
-void asio_io_pool_impl::stop_async() {
+void io_pool_impl::stop_async() {
     /* needs mutex so we don't interleave with run() */
     std::lock_guard lock(m_mutex);
 
@@ -190,7 +189,7 @@ void asio_io_pool_impl::stop_async() {
         m_context.stop();
 }
 
-void asio_io_pool_impl::wait_for_stop() const {
+void io_pool_impl::wait_for_stop() const {
     /* re-entry from inside the stopped-callback would wait for our own thread to
      * publish completion — return instead; the stop completes once the callback
      * returns. */
@@ -201,15 +200,15 @@ void asio_io_pool_impl::wait_for_stop() const {
         m_cycle_active.wait(true, std::memory_order_acquire);
 }
 
-bool asio_io_pool_impl::in_stopped_callback() const {
+bool io_pool_impl::in_stopped_callback() const {
     return m_cb_thread_id.load(std::memory_order_acquire) == std::this_thread::get_id();
 }
 
-bool asio_io_pool_impl::has_guard() const {
+bool io_pool_impl::has_guard() const {
     return m_guard_enabled;
 }
 
-void asio_io_pool_impl::restart() {
+void io_pool_impl::restart() {
     stop_async();
     wait_for_stop();
     run();
@@ -219,8 +218,8 @@ void asio_io_pool_impl::restart() {
 
 namespace sg::net {
 
-std::shared_ptr<asio_io_pool> asio_io_pool::create(size_t noWorkers, bool enableGuard,
-                                                   stopped_cb_t onStoppedCallBack) {
+std::shared_ptr<io_pool> io_pool::create(size_t noWorkers, bool enableGuard,
+                                         stopped_cb_t onStoppedCallBack) {
     if (noWorkers == 0)
         noWorkers = std::thread::hardware_concurrency();
 
@@ -228,12 +227,12 @@ std::shared_ptr<asio_io_pool> asio_io_pool::create(size_t noWorkers, bool enable
     // we'll just set this to 1
     if (noWorkers == 0)
         noWorkers = 1;
-    return std::make_shared<detail::asio_io_pool_impl>(noWorkers, enableGuard,
-                                                       std::move(onStoppedCallBack));
+    return std::make_shared<detail::io_pool_impl>(noWorkers, enableGuard,
+                                                  std::move(onStoppedCallBack));
 }
 
-boost::asio::io_context& asio_context(asio_io_pool& pool) {
-    return static_cast<detail::asio_io_pool_impl&>(pool).m_context;
+boost::asio::io_context& asio_context(io_pool& pool) {
+    return static_cast<detail::io_pool_impl&>(pool).m_context;
 }
 
 } // namespace sg::net

@@ -28,7 +28,7 @@ with subsystem-specific namespaces (`sg::net`, `sg::compression::zstd`, etc.).
 - `tcp_server` — accept-loop based server with callback-driven session model
 - `tcp_client` — asynchronous TCP client sharing a session abstraction
 - `tcp_client_sync` — blocking TCP 
-- `asio_io_pool` — restartable thread pool driving a single `boost::asio::io_context`
+- `io_pool` — restartable thread pool driving a single `boost::asio::io_context`
 - number of utility functions to list all local IP addresses, interfaces and do DNS lookup
 
 ### Concurrency

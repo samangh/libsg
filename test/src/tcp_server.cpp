@@ -1098,7 +1098,7 @@ TEST_CASE("tcp_server: multi-threaded stress (strands + teardown under load)",
     /* Skipped only here, only on macOS: Darwin recycles an exited thread's stack before TSan has
      * reconciled the shadow for it, so a dead thread's stack local and a live thread's stack local
      * at the same recycled address are reported as a race. This test is the trigger -- 16 churners
-     * each build and tear down a whole asio_io_pool (workers + monitor) 25 times.
+     * each build and tear down a whole io_pool (workers + monitor) 25 times.
      *
      * Not a libsg defect: the pool joins every worker (jthreads, never detached), and each side of
      * the report only ever touches its own frame's locals. Linux TSan reconciles the reuse and runs

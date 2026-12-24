@@ -24,7 +24,7 @@ setup_library(
     src/tcp_transport_plain.cpp
     src/tcp_session.cpp
     src/tcp_server.cpp
-    src/asio_io_pool.cpp
+    src/io_pool.cpp
     src/tcp_client.cpp
     src/tcp_client_sync.cpp
     src/tcp_native.cpp

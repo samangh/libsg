@@ -11,21 +11,21 @@
 namespace sg::net {
 
 tcp_client::tcp_client() =default;
-tcp_client::tcp_client(std::shared_ptr<asio_io_pool> context)
+tcp_client::tcp_client(std::shared_ptr<io_pool> context)
     : m_context(std::move(context)) {
     /*  Note that a nullptr is effectively same as asking for an internally managed context.
      *
      * connect() needs an asio pool where run() runs reliably (see comments for
-     * asio_io_pool::run()). This means that an externally shared pool MUST be guarded */
+     * io_pool::run()). This means that an externally shared pool MUST be guarded */
     if (m_context) {
         if (!m_context->has_guard())
-            SG_THROW(std::invalid_argument, "tcp_client requires an asio_io_pool created with a work guard");
+            SG_THROW(std::invalid_argument, "tcp_client requires an io_pool created with a work guard");
         m_context_is_external.store(true);
     }
 }
 
 tcp_client::~tcp_client() {
-    /* if the asio_io_pool was supplied externally, then it may carry on running after this client
+    /* if the io_pool was supplied externally, then it may carry on running after this client
      * is disconnected. This means that the tcp_session won't disconnect, as the reader/writer
      * coroutines will have a shared_ptr to the tcp_session.
      *
@@ -60,17 +60,17 @@ void tcp_client::connect(const end_point& endpoint, tcp_session::Callbacks callb
     /* If we create an "internal" pool here, it is guardless, so its worker exits once the session is
      * done with it. An external pool is always guarded (enforced by the constructor).
      *
-     * We do this because asio_io_pool::run() is only reliable for a pool that was guarded at
+     * We do this because io_pool::run() is only reliable for a pool that was guarded at
      * the start, or for a pool that is fully stopped (see comments for run()).
      *
      * For an internally created pool, we wait for it to stop fully so that run() then always starts
      * a fresh cycle. */
     if (!m_context) {
-        m_context = asio_io_pool::create(1, false, nullptr);
+        m_context = io_pool::create(1, false, nullptr);
     }
     else if (!m_context->has_guard()) {
         if (m_context_is_external)
-            SG_THROW(std::logic_error, "an external asio_io_pool MUST always be guarded");
+            SG_THROW(std::logic_error, "an external io_pool MUST always be guarded");
 
         // pool is internal, in which case wait for it to stop fully
         m_context->wait_for_stop();

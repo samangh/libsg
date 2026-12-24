@@ -80,8 +80,8 @@ TEST_CASE("tcp_client: check destructor of unused client", "[sg::net::tcp_client
 }
 
 TEST_CASE("tcp_client: rejects a pool without a work guard", "[sg::net::tcp_client]") {
-    REQUIRE_THROWS_AS(tcp_client(asio_io_pool::create(1, false, nullptr)), std::invalid_argument);
-    REQUIRE_NOTHROW(tcp_client(asio_io_pool::create(1, true, nullptr)));
+    REQUIRE_THROWS_AS(tcp_client(io_pool::create(1, false, nullptr)), std::invalid_argument);
+    REQUIRE_NOTHROW(tcp_client(io_pool::create(1, true, nullptr)));
 }
 
 TEST_CASE("tcp_client: check that you can't connect twice", "[sg::net::tcp_client]") {
@@ -249,7 +249,7 @@ TEST_CASE("tcp_client: set send_buffer_size via options", "[sg::net::tcp_client]
     REQUIRE(actual == 16384);
 }
 
-TEST_CASE("tcp_client: client disconnects when destructed (with shared asio_io_pool)",
+TEST_CASE("tcp_client: client disconnects when destructed (with shared io_pool)",
           "[sg::net::tcp_client]") {
     using namespace sg::net;
 
@@ -257,7 +257,7 @@ TEST_CASE("tcp_client: client disconnects when destructed (with shared asio_io_p
     std::binary_semaphore clientDisconnSem{0};
 
     // Crate io pool
-    auto pool = asio_io_pool::create(1, true, nullptr);
+    auto pool = io_pool::create(1, true, nullptr);
     pool->run();
 
     // server

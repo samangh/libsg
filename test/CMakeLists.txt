@@ -37,7 +37,7 @@ setup_executable(
     src/tcp_server.cpp
     # tcp_server_transient_accept_failure doesn't play well with USanitizer due to the fd-exhaustion that it tests
     $<$<NOT:$<BOOL:${SANITIZE_UNDEFINED}>>:src/tcp_server_transient_accept_failure.cpp>
-    src/asio_io_pool.cpp
+    src/io_pool.cpp
     src/state_machine.cpp
     src/locale.cpp
     src/file.cpp

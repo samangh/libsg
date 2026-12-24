@@ -260,7 +260,7 @@ TEST_CASE("tcp_session: running_in_io_thread() sees sibling sessions on the same
     server.start({ep}, serverCbs);
 
     /* one worker, shared by both clients: a's callback occupies the pool's only thread */
-    auto pool = asio_io_pool::create(1, true, nullptr);
+    auto pool = io_pool::create(1, true, nullptr);
     pool->run();
 
     tcp_client a(pool);

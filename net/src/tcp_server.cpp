@@ -142,7 +142,7 @@ struct tcp_server::impl {
     /* What the acceptors actually bound to. This is not m_endpoints if a port of 0 was asked for */
     std::vector<end_point> m_local_endpoints;
 
-    std::shared_ptr<sg::net::asio_io_pool> m_context;
+    std::shared_ptr<sg::net::io_pool> m_context;
 
     //m_acceptors are kept for use by set_keepalive/set_timeout
     std::vector<std::shared_ptr<boost::asio::ip::tcp::acceptor>> m_acceptors;
@@ -172,7 +172,7 @@ struct tcp_server::impl {
     [[nodiscard]] ptr find_session(session_id_t id) const;
 
     void bind_acceptors();
-    void on_io_pool_stopped(asio_io_pool&);
+    void on_io_pool_stopped(io_pool&);
 
     /* Records the reason the listener is stopping. First writer wins: a fatal error on one
      * acceptor stops the others, and their resulting errors must not mask the original cause. */
@@ -356,7 +356,7 @@ void tcp_server::impl::start(std::vector<end_point> endpoints, CallBacks callbac
         }
 
         auto stoppedTask = std::bind(&impl::on_io_pool_stopped, this, std::placeholders::_1);
-        m_context = asio_io_pool::create(options.no_threads, false, stoppedTask);
+        m_context = io_pool::create(options.no_threads, false, stoppedTask);
 
         /* start listening sockets, this is the part likely yo throw */
         bind_acceptors();
@@ -677,7 +677,7 @@ void tcp_server::impl::bind_acceptors() {
     m_local_endpoints = std::move(bound);
 }
 
-void tcp_server::impl::on_io_pool_stopped(asio_io_pool&) {
+void tcp_server::impl::on_io_pool_stopped(io_pool&) {
     if (m_callbacks.OnStoppedListening)
         m_callbacks.OnStoppedListening.invoke(m_owner, last_error());
 }

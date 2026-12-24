@@ -10,7 +10,7 @@
 
 #include <sg/export/net.h>
 
-#include "asio_io_pool.h"
+#include "io_pool.h"
 #include "tcp_session.h"
 #include "tcp_transport.h"
 
@@ -41,9 +41,9 @@ namespace sg::net {
  *
  * @warning Do not call @c restart() on the context directly -- the pool derives its lifecycle from
  *          the context's stopped flag, and an external @c restart() would make a finished cycle
- *          appear @c running. Prefer @c asio_io_pool::stop_async() over calling @c stop()
+ *          appear @c running. Prefer @c io_pool::stop_async() over calling @c stop()
  *          directly. */
-[[nodiscard]] SG_NET_EXPORT boost::asio::io_context& asio_context(asio_io_pool& pool);
+[[nodiscard]] SG_NET_EXPORT boost::asio::io_context& asio_context(io_pool& pool);
 
 /** @brief Makes a session over an already connected @p socket. Call @c start() on it to run it.
  *

@@ -2,7 +2,7 @@
 #include "sg/debug.h"
 #include "error_translation.h"
 
-#include "sg/net/asio_io_pool.h"
+#include "sg/net/io_pool.h"
 
 #include <boost/asio.hpp>
 

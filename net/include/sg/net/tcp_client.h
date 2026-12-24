@@ -1,5 +1,5 @@
 #pragma once
-#include "asio_io_pool.h"
+#include "io_pool.h"
 #include "net.h"
 #include "tcp_session.h"
 #include "tcp_transport.h"
@@ -14,7 +14,7 @@ namespace sg::net {
 class SG_NET_EXPORT tcp_client {
   public:
     tcp_client();
-    explicit tcp_client(std::shared_ptr<asio_io_pool> context);
+    explicit tcp_client(std::shared_ptr<io_pool> context);
     virtual ~tcp_client();
 
     /** @param make_transport builds the transport once the socket is connected; plain TCP if
@@ -36,7 +36,7 @@ class SG_NET_EXPORT tcp_client {
     tcp_session& session();
   private:
     // m_session declared after m_context so that m_session is destructed first
-    std::shared_ptr<asio_io_pool> m_context;
+    std::shared_ptr<io_pool> m_context;
     std::shared_ptr<tcp_session> m_session;
     std::atomic<bool> m_context_is_external {false};
 };
