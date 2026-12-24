@@ -751,9 +751,11 @@ std::shared_ptr<tcp_session> make_tcp_session(boost::asio::io_context& context,
                                               boost::asio::ip::tcp::socket socket,
                                               transport_factory factory,
                                               tcp_session::Callbacks callbacks,
-                                              tcp_session::options_t options) {
+                                              tcp_session::options_t options) try {
     return std::make_shared<detail::tcp_session_impl>(context, std::move(socket), std::move(factory),
                                                       std::move(callbacks), options);
+} catch (...) {
+    std::rethrow_exception(detail::translate_current_exception());
 }
 
 boost::asio::any_io_executor asio_executor(const tcp_session& session) {

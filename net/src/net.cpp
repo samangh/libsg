@@ -56,8 +56,8 @@ std::vector<std::string> resolve(const std::string& hostname) {
         }
 
         return ips;
-    } catch (const boost::system::system_error& e) {
-        detail::throw_net_error(e.code());
+    } catch (...) {
+        std::rethrow_exception(detail::translate_current_exception());
     }
 }
 
