@@ -34,7 +34,7 @@
 
     #define WIN32_LEAN_AND_MEAN
     #define VC_EXTRALEAN
-    #include <Windows.h>
+    #include <windows.h>
     #include <cstdint>
 
 /* FILETIME of Jan 1 1970 00:00:00, the PostgreSQL epoch */

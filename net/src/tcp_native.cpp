@@ -8,9 +8,9 @@
 #include <type_traits>
 #if defined(_WIN32)
     // careful, order of these headers can matter
-    #include <Winsock2.h>
-    #include <Mswsock.h>
-    #include <Ws2tcpip.h>
+    #include <winsock2.h>
+    #include <mswsock.h>
+    #include <ws2tcpip.h>
 #else
     #include <netinet/in.h>
     #include <netinet/ip.h>

@@ -14,8 +14,8 @@
 
     #pragma push_macro("WIN32_LEAN_AND_MEAN")
     #define WIN32_LEAN_AND_MEAN
-    #include <Windows.h>  //for GetLastError() / DWORD
-    #include <Winsock2.h> //for WSAGetLastError()
+    #include <windows.h>  //for GetLastError() / DWORD
+    #include <winsock2.h> //for WSAGetLastError()
     #pragma pop_macro("WIN32_LEAN_AND_MEAN")
 #endif
 

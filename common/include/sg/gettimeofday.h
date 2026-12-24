@@ -7,7 +7,7 @@
 #if __has_include(<sys/time.h>)
     #include <sys/time.h>
 #elif defined(_WIN32)
-    #include <Winsock2.h>
+    #include <winsock2.h>
     #include <sg/export/common.h>
     #include <sg/extern_c.h>
 

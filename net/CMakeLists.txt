@@ -39,7 +39,7 @@ setup_library(
     sg::common
     # for tls_context::native_handle(), which hands out the OpenSSL context
     $<$<BOOL:${LIBSG_TLS}>:OpenSSL::SSL OpenSSL::Crypto>
-    $<$<OR:$<BOOL:${MSYS2}>,$<BOOL:${WIN32}>>:Mswsock Ws2_32>
+    $<$<OR:$<BOOL:${MSYS2}>,$<BOOL:${WIN32}>>:mswsock ws2_32>
   LINK_PRIVATE
     # No public sg::net header uses it; sg::net::asio passes it on to those that want Asio. (It
     # reaches sg::net's users all the same, through sg::common, for sg/uuid.h.)
