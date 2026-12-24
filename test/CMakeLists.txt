@@ -91,7 +91,8 @@ setup_executable(
 
 ##
 ## Header hygiene: each public sg::net header is compiled on its own, and fails the build if it
-## pulls in Boost or OpenSSL. sg/net/asio.h, which does, is sg::net::asio's and lives apart.
+## pulls in Boost, OpenSSL or <windows.h>. sg/net/asio.h, which includes Boost and OpenSSL, is
+## sg::net::asio's and lives apart.
 ##
 if(LIBSG_NET)
   file(GLOB SG_NET_PUBLIC_HEADERS CONFIGURE_DEPENDS
