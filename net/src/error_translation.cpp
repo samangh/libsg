@@ -23,8 +23,6 @@ std::exception_ptr make_net_error(const boost::system::error_code& ec) {
         return std::make_exception_ptr(connection_closed(message));
     if (ec == error::host_not_found || ec == error::host_not_found_try_again)
         return std::make_exception_ptr(host_not_found(message));
-    if (ec == error::network_unreachable)
-        return std::make_exception_ptr(network_unreachable(message));
 
 #ifdef LIBSG_NET_TLS
     if (ec.category() == error::get_ssl_category() ||
