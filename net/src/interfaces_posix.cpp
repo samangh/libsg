@@ -113,8 +113,11 @@ namespace sg::net {
 
 std::vector<interface_details> interfaces() {
     ifaddrs *head = nullptr;
-    if (::getifaddrs(&head) != 0)
-        SG_THROW(sg::exceptions::net::other, std::system_category().message(errno));
+    if (::getifaddrs(&head) != 0) {
+        /* copied first: SG_THROW's trace may change errno */
+        const int error = errno;
+        SG_THROW(sg::exceptions::net::system_error, std::error_code(error, std::system_category()));
+    }
 
     const std::unique_ptr<ifaddrs, decltype(&::freeifaddrs)> list{head, &::freeifaddrs};
 

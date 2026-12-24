@@ -128,7 +128,8 @@ struct keepalive_t {
  * An interface with several addresses (typically one IPv4 and one or more IPv6) appears once per
  * address, with the same @ref interface_details::name each time.
  *
- * @throws sg::exceptions::net::other if the system interface list cannot be read
+ * @throws sg::exceptions::net::system_error (POSIX) or sg::exceptions::net::other (Windows) if
+ *         the system interface list cannot be read
  */
 SG_NET_EXPORT std::vector<sg::net::interface_details> interfaces();
 
