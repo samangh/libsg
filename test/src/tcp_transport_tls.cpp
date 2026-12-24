@@ -9,6 +9,7 @@
 #include <boost/asio.hpp>
 #include <boost/asio/ssl.hpp>
 #include <chrono>
+#include <condition_variable>
 #include <filesystem>
 #include <fstream>
 #include <mutex>
@@ -377,16 +378,22 @@ TEST_CASE("tls: forcing a stop escalates a graceful stop already under way", "[s
 }
 
 TEST_CASE("tls: check google HTTTPS get rquest", "[sg::net::tls]") {
-
-    tcp_client client;
+    /* The response arrives on the pool's thread, in as many chunks as it likes */
+    std::mutex mutex;
+    std::condition_variable arrived;
     std::string str;
-    std::binary_semaphore sem{0};
 
     tcp_session::Callbacks::OnDataAvailable on_data_available =
         [&](tcp_session&, const std::byte* data, size_t size) {
-            str.append(reinterpret_cast<const char*>(data), size);
-            sem.release();
+            {
+                std::lock_guard lock(mutex);
+                str.append(reinterpret_cast<const char*>(data), size);
+            }
+            arrived.notify_all();
         };
+
+    /* last, so that it goes first, and no callback runs on the state above once it is gone */
+    tcp_client client;
 
     client.connect({"google.com", 443}, on_data_available, nullptr, nullptr, {},
                    sg::net::tls_transport_factory(sg::net::tls_client_config("google.com")));
@@ -397,8 +404,11 @@ TEST_CASE("tls: check google HTTTPS get rquest", "[sg::net::tls]") {
                            "Connection: close\r\n"
                            "\r\n");
 
-    sem.acquire();
-    REQUIRE_THAT(str, Catch::Matchers::StartsWith("HTTP/1"));
+    const std::string_view expected = "HTTP/1";
+    std::unique_lock lock(mutex);
+    REQUIRE(arrived.wait_for(lock, std::chrono::seconds(30),
+                             [&] { return str.size() >= expected.size(); }));
+    REQUIRE_THAT(str, Catch::Matchers::StartsWith(std::string(expected)));
 }
 
 TEST_CASE("tls: a certificate for the wrong name is refused", "[sg::net::tls]") {
