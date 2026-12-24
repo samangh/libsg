@@ -23,7 +23,7 @@ class tls_transport final : public tcp_transport {
   public:
     /** @p socket is the connection this wraps; it must outlive the transport, which the session
      *  guarantees by owning both and destroying the transport first. */
-    tls_transport(boost::asio::ip::tcp::socket& socket, tls_config config);
+    tls_transport(asio_tcp_socket& socket, tls_config config);
 
     [[nodiscard]] bool is_negotiated_transport_type() const override { return true; }
 

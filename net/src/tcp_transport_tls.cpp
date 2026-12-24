@@ -26,7 +26,7 @@ boost::asio::ssl::context& checked_context(const sg::net::tls_config& config) {
 
 namespace sg::net {
 
-tls_transport::tls_transport(boost::asio::ip::tcp::socket& socket, tls_config config)
+tls_transport::tls_transport(asio_tcp_socket& socket, tls_config config)
 : m_config(std::move(config)), m_stream(socket, checked_context(m_config)) {
     /* Only client verify's hostname */
     if (m_config.role != tls_role::client || m_config.hostname.empty())

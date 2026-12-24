@@ -7,7 +7,7 @@ namespace sg::net {
 /** Plain TCP: the socket is the stream, with nothing to negotiate either way and no state. */
 class tcp_transport_plain final : public tcp_transport {
   public:
-    explicit tcp_transport_plain(boost::asio::ip::tcp::socket& socket) : m_socket(socket) {}
+    explicit tcp_transport_plain(asio_tcp_socket& socket) : m_socket(socket) {}
 
     [[nodiscard]] bool is_negotiated_transport_type() const override { return false; }
 
@@ -18,7 +18,7 @@ class tcp_transport_plain final : public tcp_transport {
     write_all(const std::vector<boost::asio::const_buffer>& buffers, unsigned timeout_msec) override;
 
   private:
-    boost::asio::ip::tcp::socket& m_socket;
+    asio_tcp_socket& m_socket;
 };
 
 /** Applies @p factory to @p socket, or gives plain TCP over it if the factory is empty. */
