@@ -44,3 +44,44 @@ Additional options (from `cmake/DefaultPreamble.cmake`)
 | `BUILD_DOCS_SRC`         | `OFF`                | Also scan source files when generating docs (requires `BUILD_DOCS`).                           |
 
 There maybe other CMake options available, consult [this file](cmake/DefaultPreamble.cmake).
+## Cross-compiling for Windows with MinGW
+
+`cmake/toolchains/mingw-w64-x86_64.cmake` builds 64-bit Windows DLLs on Linux. On Debian or Ubuntu:
+
+```sh
+sudo apt-get install g++-mingw-w64-x86-64-posix
+cmake -S . -B build-mingw -DCMAKE_TOOLCHAIN_FILE=cmake/toolchains/mingw-w64-x86_64.cmake \
+      -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF \
+      -DOWN_BOOST=ON -DOWN_FMT=ON "-DBOOST_INCLUDE_LIBRARIES=asio;uuid;crc" \
+      -DLIBSG_TLS=OFF -DLIBSG_ZSTD=OFF -DLIBSG_IMGUI=OFF
+cmake --build build-mingw -j
+```
+
+This gives `common/libsg.dll` and `net/libsg_net.dll`. Notes:
+
+- Boost and fmt are built from source (`OWN_BOOST`, `OWN_FMT`): the distribution's packages are for
+  Linux.
+- TLS, zstd and ImGui are off because they need Windows builds of OpenSSL, zstd and SDL. To turn them
+  on, add a directory holding those (e.g. from MSYS2 or vcpkg) to `CMAKE_FIND_ROOT_PATH`.
+- `BUILD_TESTING=OFF`: Catch2 runs the test executable at build time to list its tests, which a
+  Windows `.exe` can't do on Linux. This build checks that everything compiles and links for
+  Windows; the Windows CI jobs run the tests.
+
+### Running the tests under Wine (optional)
+
+Wine can run the test executable. Point `WINEPATH` at MinGW's runtime DLLs, and build with tests on
+and Wine as the emulator:
+
+```sh
+sudo apt-get install wine wine64
+export WINEDEBUG=-all
+export WINEPATH="Z:$(dirname "$(x86_64-w64-mingw32-g++-posix -print-file-name=libstdc++-6.dll)");Z:$(dirname "$(x86_64-w64-mingw32-g++-posix -print-file-name=libwinpthread-1.dll)")"
+cmake -S . -B build-mingw ... -DBUILD_TESTING=ON -DCMAKE_CROSSCOMPILING_EMULATOR=wine
+cmake --build build-mingw -j
+ctest --test-dir build-mingw --timeout 120
+```
+
+Run `ctest` serially, as the tests share fixed ports. Expect a few failures that come from Wine and
+MinGW, not libsg: the UTF-8 locale tests fail with `msvcrt.dll`, the runtime Debian's MinGW links
+against, and some `tcp_session` tests that half-close a connection fail under Wine's sockets. The
+Windows CI jobs are the authority on these.
