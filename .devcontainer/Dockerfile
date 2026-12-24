@@ -4,8 +4,9 @@ ARG DEBIAN_FRONTEND=noninteractive
 
 RUN apt-get update
 RUN apt-get install -y --no-install-recommends \
-      build-essential clang llvm lld gdb cmake pkg-config \
+      build-essential clang llvm lld gdb cmake pkg-config libclang-rt-dev \
       binutils git ca-certificates curl gh unzip \
+      g++-mingw-w64-x86-64-posix g++-mingw-w64-i686-posix strace\
       libboost1.88-all-dev libfmt-dev libzstd-dev libssl-dev \
       doxygen graphviz gh \
       sudo less procps ripgrep
