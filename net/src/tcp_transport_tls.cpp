@@ -3,6 +3,7 @@
 #include "sg/debug.h"
 #include "sg/net/net.h"
 #include "sg/net/tls.h"
+#include "error_translation.h"
 #include "transport_timeout.h"
 
 #include <boost/asio/ip/tcp.hpp>
@@ -93,8 +94,13 @@ boost::asio::awaitable<void> tls_transport::shutdown() noexcept {
 }
 
 transport_factory tls_transport_factory(tls_config config) {
-    return [config = std::move(config)](asio_tcp_socket& socket) {
-        return std::unique_ptr<tcp_transport>(std::make_unique<tls_transport>(socket, config));
+    /* The factory is public: anyone with sg/net/asio.h can call it, not just make_tcp_session() */
+    return [config = std::move(config)](asio_tcp_socket& socket) -> std::unique_ptr<tcp_transport> {
+        try {
+            return std::make_unique<tls_transport>(socket, config);
+        } catch (...) {
+            std::rethrow_exception(detail::translate_current_exception());
+        }
     };
 }
 
