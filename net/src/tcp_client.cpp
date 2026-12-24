@@ -89,10 +89,14 @@ void tcp_client::connect(const end_point& endpoint, tcp_session::Callbacks callb
     /* the coroutine must only do the connect itself: tcp_session::start() has a failure path
      * that blocks in wait_until_stopped() until a handler dispatched to the pool runs, so
      * calling it on the pool's (single) worker thread would deadlock. It is run on this thread
-     * instead, after fut.get() has freed the worker. */
+     * instead, after fut.get() has freed the worker.
+     *
+     * The error comes back as a value, and is thrown here: an exception made on the worker and
+     * read on this thread is a data race as far as ThreadSanitizer can tell, as it cannot see
+     * the (uninstrumented) standard library's reference counting of it. */
     auto fut = boost::asio::co_spawn(
         asio_context(*m_context),
-        [&]() -> boost::asio::awaitable<void> {
+        [&]() -> boost::asio::awaitable<boost::system::error_code> {
             /* cancel_after cancels the connect once the timeout elapses; as_tuple delivers
              * the error code as a value */
             auto result =
@@ -104,17 +108,15 @@ void tcp_client::connect(const end_point& endpoint, tcp_session::Callbacks callb
                               boost::asio::as_tuple(boost::asio::use_awaitable)))
                     : co_await boost::asio::async_connect(
                           socket, endpoints, boost::asio::as_tuple(boost::asio::use_awaitable));
-
-            if (auto ec = std::get<0>(result); ec) {
-                if (ec == boost::asio::error::timed_out ||
-                    ec == boost::asio::error::operation_aborted)
-                    SG_THROW(exceptions::net::time_out);
-                SG_THROW(boost::system::system_error, ec);
-            }
+            co_return std::get<0>(result);
         },
         boost::asio::use_future);
 
-    fut.get();
+    if (const auto ec = fut.get(); ec) {
+        if (ec == boost::asio::error::timed_out || ec == boost::asio::error::operation_aborted)
+            SG_THROW(exceptions::net::time_out);
+        SG_THROW(boost::system::system_error, ec);
+    }
 
     m_session = make_tcp_session(asio_context(*m_context), std::move(socket),
                                  std::move(make_transport_cb), std::move(callbacks), options);
