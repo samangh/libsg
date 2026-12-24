@@ -6,6 +6,7 @@
     #include <Winsock2.h>
 #endif
 
+/* These throw sg::exceptions::net::system_error if the operating system refuses the call */
 namespace sg::net::native {
 
 #if defined(_WIN32)

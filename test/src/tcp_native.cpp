@@ -155,3 +155,18 @@ TEST_CASE("sg::net::native: buffer size getters agree with Boost for the same so
         REQUIRE(native::get_send_buffer_size(handle) == sendOption.value());
     }
 }
+
+TEST_CASE("sg::net::native: a refused call is a system_error carrying the OS error",
+          "[sg::net::native]") {
+    const auto invalid = static_cast<native::socket_t>(-1);
+
+    try {
+        native::set_reuse_address(invalid, true);
+        FAIL("set_reuse_address() accepted an invalid handle");
+    } catch (const sg::exceptions::net::system_error& e) {
+        REQUIRE(e.code());
+#if !defined(_WIN32)
+        REQUIRE(e.code() == std::errc::bad_file_descriptor);
+#endif
+    }
+}
