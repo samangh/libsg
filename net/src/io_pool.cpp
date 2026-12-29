@@ -77,6 +77,11 @@ io_pool_impl::io_pool_impl(size_t noWorkers, bool enableGuard, stopped_cb_t onSt
 }
 
 io_pool_impl::~io_pool_impl() {
+    if (running_in_pool_thread()) {
+        debug::write_trace("io_pool: ~io_pool() called from one of its own I/O threads");
+        std::terminate();
+    }
+
     stop_async();
     wait_for_stop();
 }
@@ -88,6 +93,10 @@ bool io_pool_impl::run() {
     if (in_stopped_callback())
         SG_THROW(std::logic_error,
                  "io_pool::run() must not be called from the stopped callback");
+
+    if (running_in_pool_thread())
+        SG_THROW(std::logic_error,
+                 "io_pool::run() must not be called from one of its own threads");
 
     /* can't interleave with stop_async() or another run() */
     std::lock_guard lock(m_mutex);
@@ -196,6 +205,12 @@ void io_pool_impl::wait_for_stop() const {
     if (in_stopped_callback())
         return;
 
+    /* have this after the above check, because calling wait_for_stop() from the onStopped callback
+     * is meant to be supported and a no-op */
+    if (running_in_pool_thread())
+        SG_THROW(std::logic_error,
+                 "io_pool::wait_for_stop() must not be called from one of its own threads");
+
     while (m_cycle_active.load(std::memory_order_acquire))
         m_cycle_active.wait(true, std::memory_order_acquire);
 }
@@ -209,6 +224,10 @@ bool io_pool_impl::has_guard() const {
 }
 
 void io_pool_impl::restart() {
+    if (running_in_pool_thread())
+        SG_THROW(std::logic_error,
+                 "io_pool::restart() must not be called from one of its own threads");
+
     stop_async();
     wait_for_stop();
     run();

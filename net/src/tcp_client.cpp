@@ -25,28 +25,46 @@ tcp_client::tcp_client(std::shared_ptr<io_pool> context)
 }
 
 tcp_client::~tcp_client() {
-    /* if the io_pool was supplied externally, then it may carry on running after this client
-     * is disconnected. This means that the tcp_session won't disconnect, as the reader/writer
-     * coroutines will have a shared_ptr to the tcp_session.
-     *
-     * so ensure that we disconnect if tcp_client is destructed */
+    /* nothing to do, not connected */
+    if (!m_session)
+        return;
 
-    /* to prevent deadlock in cast somehow a callback from the session is calling this destructor,
-     * don't wait for session to stop from the session IO thread! */
-    if (m_session) {
-        if (m_context && m_context->running_in_pool_thread())
+    /*
+     * Active disconnection is needed,because reader/writer coroutines hold a shared_ptr<m_session>,
+     * so the session won't get disconnected until we request it manually.
+     *
+     * Three scenarios:
+     *
+     * - destructor called outside an IO pool thread: just disconnect normally
+     * - destructor called inside an IO pool thread
+     *   - from internal pool: terminate (an io_pool can't wait for itself to end!)
+     *   - from external pool: request async_stop().
+     *
+     *     We can't do disconnect() for an external pool, as this pool may have only one thread, in
+     *     which case it would again deadlock (we wait for the disconnect to go through, but it
+     *     won't because the only running thread is blocked).
+     *
+     */
+    if (running_in_io_pool()) {
+        if (m_context_is_external)
             m_session->stop_async();
-        else
-            disconnect();
-    }
+        else {
+            sg::debug::write_trace(
+                "tcp_client: ~tcp_client() called from one of its own callbacks while using an "
+                "internal io_pool");
+            std::terminate();
+        }
+    } else
+        disconnect();
 }
 void tcp_client::connect(const end_point& endpoint, tcp_session::Callbacks callbacks,
                          tcp_session::options_t options, transport_factory make_transport_cb) try {
     /* The user might call connect() from the OnDisconnected callback, but that's a bad idea as it
      * can cause a deadlock */
-    if (m_context && m_context->running_in_pool_thread())
-        SG_THROW(std::logic_error,
-                 "tcp_client::connect() must not be called from the I/O thread (e.g. from a callback)");
+    if (running_in_io_pool())
+        SG_THROW(
+            std::logic_error,
+            "tcp_client::connect() must not be called from the I/O thread (e.g. from a callback)");
 
     if (m_session && m_session->is_connected())
         SG_THROW(std::runtime_error, "the client is already connected");
@@ -57,8 +75,8 @@ void tcp_client::connect(const end_point& endpoint, tcp_session::Callbacks callb
         m_session.reset();
     }
 
-    /* If we create an "internal" pool here, it is guardless, so its worker exits once the session is
-     * done with it. An external pool is always guarded (enforced by the constructor).
+    /* If we create an "internal" pool here, it is guardless, so its worker exits once the session
+     * is done with it. An external pool is always guarded (enforced by the constructor).
      *
      * We do this because io_pool::run() is only reliable for a pool that was guarded at
      * the start, or for a pool that is fully stopped (see comments for run()).
@@ -177,7 +195,7 @@ bool tcp_client::is_connected() const {
     return false;
 }
 void tcp_client::disconnect() {
-    if (m_context && m_context->running_in_pool_thread())
+    if (running_in_io_pool())
         SG_THROW(std::logic_error,
                  "tcp_client::disconnect() must not be called from the I/O thread (e.g. from a callback)");
 
@@ -192,5 +210,8 @@ tcp_session& tcp_client::session() {
         SG_THROW(std::logic_error, "tcp_session not started");
 
     return *m_session.get();
+}
+bool tcp_client::running_in_io_pool() const {
+    return m_context && m_context->running_in_pool_thread();
 }
 } // namespace sg::net

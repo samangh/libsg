@@ -94,7 +94,8 @@ class SG_NET_EXPORT io_pool {
      * @return @c true if a new run cycle was started, @c false if the pool was
      *         already running (and its @c io_context still processing).
      *
-     * @throws std::logic_error if called from within the stopped-callback.
+     * @throws std::logic_error if called from within the stopped-callback or
+     *         from one of the pool's worker threads.
      * @throws std::bad_alloc, or std::system_error if a worker thread cannot
      *         be started; in this case the pool is left in the @c stopped
      *         state.
@@ -118,7 +119,8 @@ class SG_NET_EXPORT io_pool {
      *
      * Equivalent to @ref stop_async() + @ref wait_for_stop() + @ref run().
      *
-     * @throws std::logic_error if called from within the stopped-callback.
+     * @throws std::logic_error if called from within the stopped-callback or
+     *         from one of the pool's worker threads; the pool is left untouched.
      */
     virtual void restart() = 0;
 
@@ -140,6 +142,8 @@ class SG_NET_EXPORT io_pool {
      *
      * If called from within the stopped-callback this returns immediately,
      * since the calling thread is the one that finalises the stop transition.
+     *
+     * @throws std::logic_error if called from one of the pool's worker threads.
      *
      * @warning Without a prior @ref stop_async(), this can wait forever if the
      *          pool has a work guard (see @ref has_guard()).
