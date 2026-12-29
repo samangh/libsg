@@ -3,6 +3,9 @@
 #include "sg/net/asio.h"
 
 #include <boost/asio/post.hpp>
+#include <functional>
+#include <future>
+#include <stdexcept>
 #include <thread>
 #include <vector>
 
@@ -327,5 +330,53 @@ TEST_CASE("io_pool: restart() from inside callback throws logic_error", "[sg::ne
     pool->wait_for_stop();
 
     REQUIRE(threw.load());
+    REQUIRE(pool->state() == io_pool::state_t::stopped);
+}
+
+/* Runs `call` in a handler on one of the pool's workers and reports whether it threw
+ * std::logic_error. Catching inside the handler matters: an exception escaping it would
+ * terminate the program. */
+static bool throws_logic_error_on_worker(io_pool& pool, std::function<void(io_pool&)> call) {
+    std::promise<bool> threw;
+    boost::asio::post(asio_context(pool), [&]() {
+        try {
+            call(pool);
+            threw.set_value(false);
+        } catch (const std::logic_error&) {
+            threw.set_value(true);
+        }
+    });
+    return threw.get_future().get();
+}
+
+TEST_CASE("io_pool: lifecycle calls from a worker thread throw logic_error", "[sg::net::io_pool]") {
+    auto pool = io_pool::create(2, true, nullptr);
+    REQUIRE(pool->run());
+
+    SECTION("run()") {
+        REQUIRE(throws_logic_error_on_worker(*pool, [](io_pool& p) { p.run(); }));
+    }
+    SECTION("restart()") {
+        REQUIRE(throws_logic_error_on_worker(*pool, [](io_pool& p) { p.restart(); }));
+    }
+    SECTION("wait_for_stop()") {
+        REQUIRE(throws_logic_error_on_worker(*pool, [](io_pool& p) { p.wait_for_stop(); }));
+    }
+
+    // none of them may have stopped the pool as a side effect
+    REQUIRE(pool->is_running());
+
+    pool->stop_async();
+    pool->wait_for_stop();
+    REQUIRE(pool->state() == io_pool::state_t::stopped);
+}
+
+TEST_CASE("io_pool: stop_async() from a worker thread stops the pool", "[sg::net::io_pool]") {
+    auto pool = io_pool::create(2, true, nullptr);
+    REQUIRE(pool->run());
+
+    REQUIRE_FALSE(throws_logic_error_on_worker(*pool, [](io_pool& p) { p.stop_async(); }));
+
+    pool->wait_for_stop();
     REQUIRE(pool->state() == io_pool::state_t::stopped);
 }
