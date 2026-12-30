@@ -15,6 +15,20 @@ class SG_NET_EXPORT tcp_client {
   public:
     tcp_client();
     explicit tcp_client(std::shared_ptr<io_pool> context);
+
+    /**
+     * @warning Destroying the client from one of its own session callbacks (i.e. on an I/O
+     *          thread of its io_pool) is only supported with an external io_pool, passed to the
+     *          constructor. In that case the session is asked to stop, and it winds down once the
+     *          callback returns. It may still call OnDisconnected afterwards, so callbacks must
+     *          not refer to the destroyed client.
+     *
+     *          With an internal io_pool (default constructor) it calls @c std::terminate(), as
+     *          the client owns the thread it would have to wait for. Beware that this can also
+     *          happen without an explicit delete: a callback that locks a
+     *          @c std::weak_ptr<tcp_client> holds the last reference if the owner releases its
+     *          @c std::shared_ptr meanwhile, and then destroys the client when it returns.
+     */
     virtual ~tcp_client();
 
     /** @param make_transport builds the transport once the socket is connected; plain TCP if

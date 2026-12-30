@@ -40,7 +40,18 @@ class io_pool_impl;
  * Instances must be heap-allocated through @ref create(); as this class is
  * intended to be shared across multiple user classes (e.g. tcp_client /
  * tcp_server). Destroying the pool stops it (if running) and waits for it to
- * finish, as @ref stop_async() followed by @ref wait_for_stop() would.
+ * finish, as @ref stop_async() followed by @ref wait_for_stop() would. As that
+ * wait can never finish on one of the pool's own threads, destroying the pool
+ * from a worker or from the stopped-callback calls @c std::terminate(). Make
+ * sure the last @c shared_ptr to the pool is not released on one of them.
+ *
+ * @par Calling from a worker thread
+ * From a handler running on one of the pool's worker threads:
+ * - @ref stop_async() is safe.
+ * - @ref run(), @ref restart() and @ref wait_for_stop() throw
+ *   @c std::logic_error, as they would otherwise deadlock (or, for @ref run(),
+ *   do nothing at best). Note that an exception escaping the handler
+ *   terminates the program.
  *
  * @par Stopped callback re-entrancy
  * The @c stopped_cb_t callback runs on a dedicated thread distinct from the
