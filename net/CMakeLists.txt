@@ -37,13 +37,13 @@ setup_library(
   LINK_INTERFACE
   LINK_PUBLIC
     sg::common
-    # for tls_context::native_handle(), which hands out the OpenSSL context
-    $<$<BOOL:${LIBSG_TLS}>:OpenSSL::SSL OpenSSL::Crypto>
     $<$<OR:$<BOOL:${MSYS2}>,$<BOOL:${WIN32}>>:mswsock ws2_32>
   LINK_PRIVATE
     # No public sg::net header uses it; sg::net::asio passes it on to those that want Asio. (It
     # reaches sg::net's users all the same, through sg::common, for sg/uuid.h.)
     Boost::boost
+    # sg/net/tls.h forward-declares ssl_ctx_st rather than including OpenSSL
+    $<$<BOOL:${LIBSG_TLS}>:OpenSSL::SSL OpenSSL::Crypto>
     $<$<BOOL:${WIN32}>:iphlpapi> # for GetAdaptersAddresses() in src/interfaces_win32.cpp
   COMPILE_OPTIONS_INTERFACE
   COMPILE_OPTIONS_PUBLIC
