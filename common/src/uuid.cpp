@@ -1,38 +1,42 @@
 #include "sg/uuid.h"
 
-#include <boost/uuid/uuid_generators.hpp>
+/* Boost is an implementation detail of this file: no sg::uuids header may include it. */
+#include <boost/uuid/random_generator.hpp>
+#include <boost/uuid/uuid.hpp>
 #include <boost/uuid/uuid_io.hpp>
 
-#include <cstring>
+#include <algorithm>
+#include <ostream>
+#include <utility>
 
 namespace {
 
-boost::uuids::uuid random_uuid() {
+std::array<uint8_t, 16> random_bytes() {
     thread_local boost::uuids::random_generator generator;
-    return generator();
+
+    const auto generated = generator();
+
+    std::array<uint8_t, 16> bytes;
+    std::copy(generated.begin(), generated.end(), bytes.begin());
+    return bytes;
+}
+
+boost::uuids::uuid to_boost(const std::array<uint8_t, 16>& bytes) noexcept {
+    boost::uuids::uuid result;
+    std::copy(bytes.begin(), bytes.end(), result.begin());
+    return result;
 }
 
 } // namespace
 
 namespace sg::uuids {
 
-uuid::uuid() : m_uuid(random_uuid()) {}
-uuid::uuid(const uuid& UUID) : m_uuid(UUID.m_uuid) {}
-uuid::uuid(std::array<uint8_t, 16> bytes) { std::memcpy(m_uuid.data, bytes.data(), 16); }
+uuid::uuid() : m_bytes(random_bytes()) {}
 
-std::string uuid::to_string() const { return boost::uuids::to_string(m_uuid); }
+std::string uuid::to_string() const { return boost::uuids::to_string(to_boost(m_bytes)); }
 
-std::array<uint8_t, 16> uuid::data() const {
-    std::array<uint8_t, 16> arr;
-    std::memcpy(arr.data(), m_uuid.data, 16);
-    return arr;
-}
-void swap(uuid& rhs, uuid& lhs) noexcept {
-    rhs.m_uuid.swap(lhs.m_uuid);
-}
-std::ostream& operator<<(std::ostream& os, const uuid& t) {
-    os << t.to_string();
-    return os;
-}
+void swap(uuid& lhs, uuid& rhs) noexcept { std::swap(lhs, rhs); }
+
+std::ostream& operator<<(std::ostream& os, const uuid& t) { return os << t.to_string(); }
 
 } // namespace sg::uuids

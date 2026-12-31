@@ -54,9 +54,9 @@ setup_library(
   LINK_INTERFACE
   LINK_PUBLIC
     fmt::fmt
+  LINK_PRIVATE
     Boost::boost
     $<$<BOOL:${LIBSG_STACKTRACE}>:Boost::${SG_BOOST_STACKTRACE_COMP}>
-  LINK_PRIVATE
     Threads::Threads
     $<$<BOOL:${LINUX}>:pfs> #For sg::process functions
     $<$<BOOL:${WIN32}>:kernel32> #For sg::process functions

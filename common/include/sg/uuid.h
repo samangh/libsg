@@ -2,33 +2,31 @@
 
 #include <sg/export/common.h>
 
-#include <boost/uuid/uuid.hpp>
-
 #include <array>
-#include <cstring>
+#include <compare>
+#include <cstdint>
+#include <iosfwd>
 #include <string>
 
 namespace sg::uuids {
 
-//typedef boost::uuids::uuid uuid;
-
 class SG_COMMON_EXPORT uuid {
-    boost::uuids::uuid m_uuid;
+    /* A UUID. The representation is the 16 raw bytes, in big-endian ("network") order, i.e. the
+     * order in which they appear in the canonical textual form. */
+    std::array<uint8_t, 16> m_bytes;
+
   public:
     uuid();
-    uuid(const uuid& UUID);;
-    explicit uuid(std::array<uint8_t, 16> bytes);;
+    constexpr explicit uuid(std::array<uint8_t, 16> bytes) noexcept : m_bytes(bytes) {}
 
     bool operator==(uuid const& rhs) const noexcept = default;
     std::strong_ordering operator<=>(uuid const& rhs) const noexcept = default;
 
-    friend SG_COMMON_EXPORT void swap(uuid& rhs, uuid& lhs) noexcept;
-
     [[nodiscard]] std::string to_string() const;
-    [[nodiscard]] std::array<uint8_t, 16> data() const;
+    [[nodiscard]] constexpr std::array<uint8_t, 16> data() const noexcept { return m_bytes; }
 };
 
-SG_COMMON_EXPORT void swap(uuid& rhs, uuid& lhs) noexcept;
-SG_COMMON_EXPORT std::ostream &operator<<(std::ostream &os, const uuid &t);
+SG_COMMON_EXPORT void swap(uuid& lhs, uuid& rhs) noexcept;
+SG_COMMON_EXPORT std::ostream& operator<<(std::ostream& os, const uuid& t);
 
 } // namespace sg::uuids
