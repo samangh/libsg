@@ -94,7 +94,8 @@ boost::asio::awaitable<void> tls_transport::shutdown() noexcept {
 }
 
 transport_factory tls_transport_factory(tls_config config) {
-    /* The factory is public: anyone with sg/net/asio.h can call it, not just make_tcp_session() */
+    /* The factory is public: anyone with sg/net/asio/asio.h can call it, not just
+     * make_tcp_session() */
     return [config = std::move(config)](asio_tcp_socket& socket) -> std::unique_ptr<tcp_transport> {
         try {
             return std::make_unique<tls_transport>(socket, config);

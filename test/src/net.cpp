@@ -1,15 +1,13 @@
-#include <catch2/catch_test_macros.hpp>
-#include <sg/net/asio.h>
-#include <sg/net/net.h>
-
-#include <boost/asio/error.hpp>
-
+#include <sg/net/asio/asio.h>
 #include <algorithm>
 #include <array>
 #include <bit>
+#include <boost/asio/error.hpp>
+#include <catch2/catch_test_macros.hpp>
 #include <cstdio>
 #include <map>
 #include <ranges>
+#include <sg/net/net.h>
 #include <string>
 
 /* Parses a dotted-quad netmask into a host-order integer. Deliberately an independent
@@ -221,7 +219,7 @@ TEST_CASE("sg::net resolve() accepts an IP literal", "[sg::net]") {
 }
 
 /* A second category object with the name of Asio's misc category: it stands in for the copy a
- * Windows DLL has of it, see sg/net/asio.h */
+ * Windows DLL has of it, see sg/net/asio/error_compare.h */
 class misc_category_copy : public boost::system::error_category {
   public:
     const char* name() const noexcept override { return "asio.misc"; }

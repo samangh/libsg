@@ -21,7 +21,7 @@ class io_pool_impl;
  * user-supplied callback fires once per stop cycle.
  *
  * The @c io_context itself is only reachable through @c asio_context() in
- * sg/net/asio.h, so that this header does not need Boost.
+ * sg/net/asio/asio.h, so that this header does not need Boost.
  *
  * @par Lifecycle
  * Instances pass through three states (see @ref state_t):

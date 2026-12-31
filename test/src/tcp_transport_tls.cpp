@@ -1,24 +1,23 @@
 #include "catch2/catch_test_macros.hpp"
 #include "catch2/matchers/catch_matchers.hpp"
 #include "catch2/matchers/catch_matchers_string.hpp"
-
 #include "helpers.h"
 
+#include <sg/net/asio/asio.h>
 #include <atomic>
-#include <memory>
 #include <boost/asio.hpp>
 #include <boost/asio/ssl.hpp>
 #include <chrono>
 #include <condition_variable>
 #include <filesystem>
 #include <fstream>
+#include <memory>
 #include <mutex>
 #include <optional>
 #include <semaphore>
 #include <sg/net/tcp_client.h>
 #include <sg/net/tcp_client_sync.h>
 #include <sg/net/tcp_server.h>
-#include <sg/net/asio.h>
 #include <sg/net/tls.h>
 #include <string>
 #include <thread>

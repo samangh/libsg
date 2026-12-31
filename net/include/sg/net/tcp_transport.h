@@ -5,11 +5,11 @@
 
 namespace sg::net {
 
-/** The byte pipe a tcp_session moves data over. Defined in sg/net/asio.h, which you only need to
- *  write a transport of your own. */
+/** The byte pipe a tcp_session moves data over. Defined in sg/net/asio/tcp_transport_asio.h,
+ *  which you only need to write a transport of your own. */
 class tcp_transport;
 
-/** The Boost.Asio socket a transport carries. Defined in sg/net/asio.h. */
+/** The Boost.Asio socket a transport carries. Defined in sg/net/asio/tcp_transport_asio.h. */
 class asio_tcp_socket;
 
 /** Builds transport for a connection, given the socket it will carry.

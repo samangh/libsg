@@ -1,21 +1,19 @@
 #include "sg/net/tcp_server.h"
-#include "sg/net/tcp_native.h"
-#include "sg/net/asio.h"
 
+#include "sg/net/asio/asio.h"
+#include "error_translation.h"
 #include "sg/debug.h"
 #include "sg/jthread.h"
-#include "error_translation.h"
-
-#include <boost/asio/co_spawn.hpp>
-#include <boost/asio/detached.hpp>
-#include <boost/asio/redirect_error.hpp>
-#include <boost/asio/strand.hpp>
-
-#include <boost/asio/ip/tcp.hpp>
-#include <boost/asio/steady_timer.hpp>
+#include "sg/net/tcp_native.h"
 
 #include <algorithm>
 #include <atomic>
+#include <boost/asio/co_spawn.hpp>
+#include <boost/asio/detached.hpp>
+#include <boost/asio/ip/tcp.hpp>
+#include <boost/asio/redirect_error.hpp>
+#include <boost/asio/steady_timer.hpp>
+#include <boost/asio/strand.hpp>
 #include <chrono>
 #include <iostream>
 #include <mutex>

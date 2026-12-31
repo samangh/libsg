@@ -1,7 +1,7 @@
 #pragma once
 #ifdef LIBSG_NET_TLS
 
-#include "sg/net/asio.h"
+#include "sg/net/asio/asio.h"
 #include "sg/net/tls.h"
 
 #include <boost/asio/ssl/stream.hpp>

@@ -1,7 +1,7 @@
 ##
-## sg::net::asio: the opt-in Boost.Asio interop, sg/net/asio.h. It compiles nothing (what the header
-## declares is in sg::net); it puts the header on the include path, and brings Boost, which sg::net
-## keeps private.
+## sg::net::asio: the opt-in Boost.Asio interop, sg/net/asio/. It compiles nothing (what those
+## headers declare is in sg::net); it puts them on the include path, and brings Boost, which
+## sg::net keeps private.
 ##
 
 setup_interface(

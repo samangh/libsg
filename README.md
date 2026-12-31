@@ -32,7 +32,7 @@ with subsystem-specific namespaces (`sg::net`, `sg::compression::zstd`, etc.).
 - number of utility functions to list all local IP addresses, interfaces and do DNS lookup
 
 The `sg::net` headers don't include Boost. To reach the Boost.Asio objects underneath, or write a
-transport of your own, link `sg::net::asio` and include `sg/net/asio.h`.
+transport of your own, link `sg::net::asio` and include `sg/net/asio/asio.h`.
 
 ### Concurrency
 - `worker` — interval-driven background thread with start/tick/stop callbacks and

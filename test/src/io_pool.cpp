@@ -1,8 +1,7 @@
-#include <catch2/catch_test_macros.hpp>
-
-#include "sg/net/asio.h"
+#include "sg/net/asio/asio.h"
 
 #include <boost/asio/post.hpp>
+#include <catch2/catch_test_macros.hpp>
 #include <functional>
 #include <future>
 #include <stdexcept>

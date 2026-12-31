@@ -22,8 +22,8 @@ class tcp_session_impl;
 
 /** @brief One TCP connection.
  *
- * Sessions are made by tcp_server and tcp_client (or by @c make_tcp_session() in sg/net/asio.h),
- * and handed out as @c shared_ptr. */
+ * Sessions are made by tcp_server and tcp_client (or by @c make_tcp_session() in
+ * sg/net/asio/asio.h), and handed out as @c shared_ptr. */
 class SG_NET_EXPORT tcp_session : public std::enable_shared_from_this<tcp_session> {
   public:
     struct options_t {
@@ -204,7 +204,7 @@ class SG_NET_EXPORT tcp_session : public std::enable_shared_from_this<tcp_sessio
     [[nodiscard]] virtual bool running_in_io_thread() const = 0;
 
   private:
-    /* Only the one implementation, so that sg/net/asio.h can rely on it */
+    /* Only the one implementation, so that sg/net/asio/asio.h can rely on it */
     friend class detail::tcp_session_impl;
     tcp_session() = default;
 

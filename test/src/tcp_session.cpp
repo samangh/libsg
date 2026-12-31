@@ -1,20 +1,18 @@
-#include <catch2/catch_test_macros.hpp>
-
 #include "helpers.h"
 #include "sg/debug.h"
-#include <sg/net/asio.h>
-#include <sg/net/tcp_client.h>
-#include <sg/net/tcp_server.h>
 
-#include <boost/asio.hpp>
-
+#include <sg/net/asio/asio.h>
 #include <array>
 #include <atomic>
+#include <boost/asio.hpp>
+#include <catch2/catch_test_macros.hpp>
 #include <chrono>
 #include <ctime>
 #include <memory>
 #include <mutex>
 #include <semaphore>
+#include <sg/net/tcp_client.h>
+#include <sg/net/tcp_server.h>
 #include <stdexcept>
 #include <string>
 #include <thread>

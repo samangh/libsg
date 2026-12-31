@@ -24,7 +24,7 @@ enum class tls_role { client, server };
  * One context can back any number of connections. It refuses anything older than TLS 1.2.
  *
  * Everything not covered here can be set up through @ref native_handle(), with OpenSSL, or through
- * @c asio_ssl_context() in sg/net/asio.h, with Boost.Asio. */
+ * @c asio_ssl_context() in sg/net/asio/asio.h, with Boost.Asio. */
 class SG_NET_EXPORT tls_context {
   public:
     /** An empty context for @p role: no certificate, and nothing trusted yet. */

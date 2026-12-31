@@ -32,7 +32,7 @@ setup_library(
   INCLUDE_INTERFACE
   INCLUDE_PUBLIC
   INCLUDE_PRIVATE
-    # sg/net/asio.h, which is sg::net::asio's (see net_asio/CMakeLists.txt)
+    # sg/net/asio/asio.h, which is sg::net::asio's (see net_asio/CMakeLists.txt)
     ${PROJECT_SOURCE_DIR}/net_asio/include
   LINK_INTERFACE
   LINK_PUBLIC
