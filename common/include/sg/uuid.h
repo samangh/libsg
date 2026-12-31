@@ -8,11 +8,11 @@
 #include <iosfwd>
 #include <string>
 
-namespace sg::uuids {
+namespace sg {
 
+/* A UUID. The representation is the 16 raw bytes, in big-endian ("network") order, i.e. the
+ * order in which they appear in the canonical textual form. */
 class SG_COMMON_EXPORT uuid {
-    /* A UUID. The representation is the 16 raw bytes, in big-endian ("network") order, i.e. the
-     * order in which they appear in the canonical textual form. */
     std::array<uint8_t, 16> m_bytes;
 
   public:
@@ -29,4 +29,4 @@ class SG_COMMON_EXPORT uuid {
 SG_COMMON_EXPORT void swap(uuid& lhs, uuid& rhs) noexcept;
 SG_COMMON_EXPORT std::ostream& operator<<(std::ostream& os, const uuid& t);
 
-} // namespace sg::uuids
+} // namespace sg

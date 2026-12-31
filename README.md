@@ -61,7 +61,7 @@ transport of your own, link `sg::net::asio` and include `sg/net/asio/asio.h`.
 
 ### Utilities
 - `sg::checksum::crc32`, `crc32c` (with hardware fast path), `crc16`.
-- `sg::uuids::uuid` — value type around `boost::uuids::uuid`.
+- `sg::uuid` — a UUID value type.
 - `sg::version` — comparable dotted version.
 - `sg::bytes` — `byteswap`, endian helpers.
 - `sg::bounds` — `upper_bound_index`, `lower_bound_index` over raw arrays.

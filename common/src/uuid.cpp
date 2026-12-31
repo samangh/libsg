@@ -1,6 +1,6 @@
 #include "sg/uuid.h"
 
-/* Boost is an implementation detail of this file: no sg::uuids header may include it. */
+/* Boost is an implementation detail of this file: sg/uuid.h must not include it. */
 #include <boost/uuid/random_generator.hpp>
 #include <boost/uuid/uuid.hpp>
 #include <boost/uuid/uuid_io.hpp>
@@ -29,7 +29,7 @@ boost::uuids::uuid to_boost(const std::array<uint8_t, 16>& bytes) noexcept {
 
 } // namespace
 
-namespace sg::uuids {
+namespace sg {
 
 uuid::uuid() : m_bytes(random_bytes()) {}
 
@@ -39,4 +39,4 @@ void swap(uuid& lhs, uuid& rhs) noexcept { std::swap(lhs, rhs); }
 
 std::ostream& operator<<(std::ostream& os, const uuid& t) { return os << t.to_string(); }
 
-} // namespace sg::uuids
+} // namespace sg

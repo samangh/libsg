@@ -11,10 +11,10 @@
 namespace sg::data {
 
 class IChannelBase {
-    sg::uuids::uuid m_uuid;
+    sg::uuid m_uuid;
   public:
     IChannelBase() = default;
-    IChannelBase(sg::uuids::uuid uuid): m_uuid(uuid) {}
+    IChannelBase(sg::uuid uuid): m_uuid(uuid) {}
     virtual ~IChannelBase() = default;
 
     [[nodiscard]] virtual std::string name() const noexcept = 0;
@@ -27,7 +27,7 @@ class IChannelBase {
     [[nodiscard]] virtual size_t count() const noexcept = 0;
     [[nodiscard]] virtual bool empty() const noexcept = 0;
 
-    [[nodiscard]] virtual sg::uuids::uuid uuid() const noexcept { return m_uuid; };
+    [[nodiscard]] virtual sg::uuid uuid() const noexcept { return m_uuid; };
 
     [[nodiscard]] virtual bool operator==(const IChannelBase& o) const {
         /* TODO
@@ -44,7 +44,7 @@ class IChannelBase {
     };
 
   private:
-    typedef std::tuple<std::vector<std::string>, std::string, sg::uuids::uuid> identity_t;
+    typedef std::tuple<std::vector<std::string>, std::string, sg::uuid> identity_t;
 
     /* The tuple that gives a channel its identity. Used in operator< and operator== */
     [[nodiscard]] identity_t identity() const { return {hierarchy(), name(), uuid()}; }
