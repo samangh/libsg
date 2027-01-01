@@ -11,16 +11,13 @@
  * with it.
  */
 
-#include <sg/export/net.h>
-
-#include <sg/net/asio/error_compare.h>
-#include <sg/net/asio/tcp_transport.h>
-#include <sg/net/io_pool.h>
-#include <sg/net/tcp_session.h>
-
 #include <boost/asio/any_io_executor.hpp>
 #include <boost/asio/io_context.hpp>
 #include <boost/asio/ip/tcp.hpp>
+#include <sg/export/net.h>
+#include <sg/net/asio/tcp_transport.h>
+#include <sg/net/io_pool.h>
+#include <sg/net/tcp_session.h>
 
 #ifdef LIBSG_NET_TLS
     #include <sg/net/tls.h>

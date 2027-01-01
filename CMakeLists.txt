@@ -93,6 +93,7 @@ endif ()
 ##
 
 add_subdirectory(common)
+add_subdirectory(boost_helpers)
 
 if (LIBSG_NET)
   add_subdirectory(net)

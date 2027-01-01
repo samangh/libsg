@@ -42,6 +42,7 @@ setup_library(
     # No public sg::net header uses it; sg::net::asio passes it on to those that want Asio. (It
     # reaches sg::net's users all the same, through sg::common, for sg/uuid.h.)
     Boost::boost
+    sg::boost_helpers
     # sg/net/tls.h forward-declares ssl_ctx_st rather than including OpenSSL
     $<$<BOOL:${LIBSG_TLS}>:OpenSSL::SSL OpenSSL::Crypto>
     $<$<BOOL:${WIN32}>:iphlpapi> # for GetAdaptersAddresses() in src/interfaces_win32.cpp

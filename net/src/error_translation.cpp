@@ -1,6 +1,6 @@
 #include "error_translation.h"
 
-#include "sg/net/asio/error_compare.h"
+#include "sg/boost_helpers/error_compare.h"
 #include "sg/net/net.h"
 
 #include <boost/asio/error.hpp>
@@ -13,7 +13,9 @@
 namespace sg::net::detail {
 
 std::exception_ptr make_net_error(const boost::system::error_code& ec) {
+    using namespace sg::boost_helpers;
     namespace error = boost::asio::error;
+
     using namespace sg::exceptions::net;
 
     const auto message = ec.message();

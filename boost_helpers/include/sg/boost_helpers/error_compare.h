@@ -1,17 +1,14 @@
 #pragma once
 
 /** @file
- * @brief Comparing Boost error codes and categories across module boundaries.
- *
- * sg::net's own exception types are in sg/net/net.h; this is about the Boost error codes
- * underneath them.
+ * @brief Helpers for use with Boost
  */
 
 #include <boost/system/error_code.hpp>
 
 #include <cstring>
 
-namespace sg::net {
+namespace sg::boost_helpers {
 
 /**
  * @brief True if two error categories are the same category, whichever module created them.
@@ -20,7 +17,7 @@ namespace sg::net {
  * module, e.g. one that sg_net created:
  *
  * @code
- *   if (sg::net::is_same_error_category(ec.category(), boost::asio::error::get_ssl_category()))
+ *   if (sg::boost_helpers::is_same_error_category(ec.category(), boost::asio::error::get_ssl_category()))
  *       { ... }
  * @endcode
  *
@@ -53,7 +50,7 @@ is_same_error_category(const boost::system::error_category& lhs,
  * that sg_net created:
  *
  * @code
- *   if (sg::net::is_same_error(ec, boost::asio::error::eof)) { ... }
+ *   if (sg::boost_helpers::is_same_error(ec, boost::asio::error::eof)) { ... }
  * @endcode
  *
  * Compares the value, and the category as @ref is_same_error_category() does; see there for why
@@ -66,4 +63,4 @@ is_same_error_category(const boost::system::error_category& lhs,
     return lhs.value() == rhs.value() && is_same_error_category(lhs.category(), rhs.category());
 }
 
-} // namespace sg::net
+}

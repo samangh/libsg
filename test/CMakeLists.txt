@@ -72,6 +72,7 @@ setup_executable(
   INCLUDE_PRIVATE
   LINK_PRIVATE
     sg::common
+    sg::boost_helpers
     $<$<BOOL:${LIBSG_NET}>:sg::net::asio>
     Boost::boost
     Catch2::Catch2WithMain
