@@ -220,7 +220,7 @@ TEST_CASE("sg::net resolve() accepts an IP literal", "[sg::net]") {
 }
 
 /* A second category object with the name of Asio's misc category: it stands in for the copy a
- * Windows DLL has of it, see sg/net/asio/error_compare.h */
+ * Windows DLL has of it, see sg/boost_helpers/error_compare.h */
 class misc_category_copy : public boost::system::error_category {
   public:
     const char* name() const noexcept override { return "asio.misc"; }

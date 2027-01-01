@@ -20,7 +20,7 @@ std::exception_ptr make_net_error(const boost::system::error_code& ec) {
 
     const auto message = ec.message();
 
-    /* is_same_error()/is_same_error_category() throughout, see sg/net/asio/error_compare.h for
+    /* is_same_error()/is_same_error_category() throughout, see sg/boost_helpers/error_compare.h for
      * reasoning */
     if (is_same_error(ec, error::timed_out))
         return std::make_exception_ptr(time_out(message));

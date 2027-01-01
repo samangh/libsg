@@ -1,7 +1,11 @@
 #pragma once
 
 /** @file
- * @brief Helpers for use with Boost
+ * @brief Helpers for use with Boost.
+ *
+ * sg::common's own public headers keep Boost to themselves, and the target links it privately, so
+ * this header is the exception: including it makes Boost a dependency of your code, and you need
+ * it on your include path yourself. Linking sg::net::asio is one way to get it.
  */
 
 #include <boost/system/error_code.hpp>

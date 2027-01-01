@@ -39,10 +39,9 @@ setup_library(
     sg::common
     $<$<OR:$<BOOL:${MSYS2}>,$<BOOL:${WIN32}>>:mswsock ws2_32>
   LINK_PRIVATE
-    # No public sg::net header uses it; sg::net::asio passes it on to those that want Asio. (It
-    # reaches sg::net's users all the same, through sg::common, for sg/uuid.h.)
+    # No public sg::net header uses it, and neither does any public sg::common one, so Boost does
+    # not reach sg::net's users at all. sg::net::asio passes it on to those that want Asio.
     Boost::boost
-    sg::boost_helpers
     # sg/net/tls.h forward-declares ssl_ctx_st rather than including OpenSSL
     $<$<BOOL:${LIBSG_TLS}>:OpenSSL::SSL OpenSSL::Crypto>
     $<$<BOOL:${WIN32}>:iphlpapi> # for GetAdaptersAddresses() in src/interfaces_win32.cpp
