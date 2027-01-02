@@ -20,10 +20,15 @@ std::exception_ptr make_net_error(const boost::system::error_code& ec) {
 
     const auto message = ec.message();
 
-    /* is_same_error()/is_same_error_category() throughout, see sg/boost_helpers/error_compare.h for
-     * reasoning */
-    if (is_same_error(ec, error::timed_out))
+    /* `ec` may have been made inside another module, so which comparison is right depends on the
+     * category: is_same_error()/is_same_error_category() for the ones Asio gave no id to, plain
+     * `==` for the ones that have one. See sg/boost_helpers/error_compare.h, which must not be
+     * used on the latter. */
+
+    /* timed_out is a basic_error, and those carry boost::system::system_category() */
+    if (ec == error::timed_out)
         return std::make_exception_ptr(time_out(message));
+    /* eof is a misc_error and host_not_found* are netdb_errors: both categories lack an id */
     if (is_same_error(ec, error::eof))
         return std::make_exception_ptr(connection_closed(message));
     if (is_same_error(ec, error::host_not_found) ||
@@ -36,9 +41,9 @@ std::exception_ptr make_net_error(const boost::system::error_code& ec) {
         return std::make_exception_ptr(tls_error(message));
 #endif
 
-    if (is_same_error_category(ec.category(), boost::system::system_category()))
+    if (ec.category() == boost::system::system_category())
         return std::make_exception_ptr(system_error({ec.value(), std::system_category()}));
-    if (is_same_error_category(ec.category(), boost::system::generic_category()))
+    if (ec.category() == boost::system::generic_category())
         return std::make_exception_ptr(system_error({ec.value(), std::generic_category()}));
 
     return std::make_exception_ptr(other(message));
