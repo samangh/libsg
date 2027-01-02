@@ -75,19 +75,12 @@ TEST_CASE("sg::data: vector_channel: check from_bytes()", "[sg::data]") {
     REQUIRE(chA.back() ==5);
 }
 
-TEST_CASE("sg::data: vector_channel: check operator==", "[sg::data]") {
-    sg::data::vector_channel<int> chA;
-    sg::data::vector_channel<int> chB;
-
-    REQUIRE(chA != chB);
-    REQUIRE(chA == chA);
-}
-
 TEST_CASE("sg::data: vector_channel: check operator== uses the name and hierarchy",
           "[sg::data]") {
     sg::data::vector_channel<int> chA("a");
     sg::data::vector_channel<int> chB("b");
 
+    REQUIRE(chA == chA);
     REQUIRE(chA != chB);
     REQUIRE(chA < chB);
     REQUIRE_FALSE(chB < chA);
