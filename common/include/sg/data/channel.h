@@ -2,19 +2,15 @@
 
 #include <sg/buffer.h>
 #include <sg/math.h>
-#include <sg/uuid.h>
 
 #include <string>
-#include <tuple>
 #include <vector>
 
 namespace sg::data {
 
 class IChannelBase {
-    sg::uuid m_uuid;
   public:
     IChannelBase() = default;
-    IChannelBase(sg::uuid uuid): m_uuid(uuid) {}
     virtual ~IChannelBase() = default;
 
     [[nodiscard]] virtual std::string name() const noexcept = 0;
@@ -27,27 +23,16 @@ class IChannelBase {
     [[nodiscard]] virtual size_t count() const noexcept = 0;
     [[nodiscard]] virtual bool empty() const noexcept = 0;
 
-    [[nodiscard]] virtual sg::uuid uuid() const noexcept { return m_uuid; };
-
-    [[nodiscard]] virtual bool operator==(const IChannelBase& o) const {
-        /* TODO
-         *
-         * Not sure if it's a good idea since:
-         *  - two channels with the same UUID count as different if their name or folder path differ
-         *  - operator== is now more expensive than before
-         */
-        return identity() == o.identity();
-    }
-
-    [[nodiscard]] virtual bool operator<(const IChannelBase& o) const {
-        return identity() < o.identity();
-    };
-
-  private:
-    typedef std::tuple<std::vector<std::string>, std::string, sg::uuid> identity_t;
-
-    /* The tuple that gives a channel its identity. Used in operator< and operator== */
-    [[nodiscard]] identity_t identity() const { return {hierarchy(), name(), uuid()}; }
+    /* No comparison operators on purpose: a channel is both a label and a container, so `==` would
+     * have to mean either "the same channel" or "the same data", and silently picking one is a
+     * trap. A virtual `==` taking the base is worse still -- it compares a vector_channel<int>
+     * equal to a vector_channel<double>, and an override in a derived class breaks symmetry,
+     * because the dispatch only sees the left operand.
+     *
+     * If you need either, add it where it can be said plainly: a named free function
+     * (same_channel(a, b), or a comparator struct for an ordered container) for identity, and a
+     * non-member operator== on IContiguousChannel<T> for the data, which cannot then be asked to
+     * compare channels of different types. */
 };
 
 class IContiguousChannelBase: public IChannelBase {
